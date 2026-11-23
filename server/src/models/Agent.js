@@ -1,0 +1,15 @@
+import mongoose from 'mongoose';
+import { categories, statuses } from '../validation/agent.js';
+
+const schema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  description: { type: String, required: true, trim: true, maxlength: 1000 },
+  instructions: { type: String, required: true, trim: true, maxlength: 10000 },
+  category: { type: String, enum: categories, required: true },
+  status: { type: String, enum: statuses, default: 'draft' },
+}, {
+  timestamps: true,
+  toJSON: { transform(_doc, value) { value.id = value._id.toString(); delete value._id; delete value.__v; return value; } },
+});
+
+export default mongoose.model('Agent', schema);
