@@ -15,3 +15,4 @@ await import('./dashboard.test.js');
 await import('./templates.test.js');
 await import('./workflows.test.js');
 await import('./search.test.js');
+await import('./notifications.test.js');

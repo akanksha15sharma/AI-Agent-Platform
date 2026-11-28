@@ -29,6 +29,9 @@ export async function request(path, { method = 'GET', body, signal } = {}) {
     return null;
   });
 
+  if (method === 'POST' && ((path === '/agents' && response.ok) || (/^\/conversations\/[^/]+\/messages$/.test(path) && !response.ok))) {
+    window.dispatchEvent(new Event('notifications:changed'));
+  }
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith('/auth/')) {
       window.dispatchEvent(new Event('auth:expired'));

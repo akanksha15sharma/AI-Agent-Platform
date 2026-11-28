@@ -6,6 +6,7 @@ import Agent from '../models/Agent.js';
 import { databaseReady } from '../middleware/databaseReady.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { HttpError } from '../utils/HttpError.js';
+import { executionFailedNotification } from '../services/notifications.js';
 import { generateReply } from '../services/gemini.js';
 import { createChatLimiter } from '../services/chatLimiter.js';
 import { validateTitle, validateMessage, buildContext } from '../validation/conversation.js';
@@ -74,6 +75,7 @@ router.post('/:id/messages', async (req, res) => {
   const release = limiter.acquire(req.user._id);
   const token = randomUUID();
   const controller = new AbortController();
+  let executionStarted = false;
   const disconnect = () => controller.abort();
   res.once('close', disconnect);
   try {
@@ -82,6 +84,7 @@ router.post('/:id/messages', async (req, res) => {
     }, { new: true, runValidators: true, timestamps: false });
     if (!leased) throw new HttpError(409, 'Conversation changed or is generating a reply. Reload it before sending again.');
     if (leased.messages.length >= MAX_CONVERSATION_MESSAGES) throw new HttpError(400, 'This conversation has reached 100 turns. Create a new conversation.');
+    executionStarted = true;
     const reply = await generateReply(agent.instructions, buildContext(leased.messages, input.content), { signal: controller.signal });
     if (controller.signal.aborted || res.destroyed) throw new HttpError(408, 'Chat request cancelled.');
     // Commit the complete exchange in one atomic update, guarded by revision and lease.
@@ -95,6 +98,11 @@ router.post('/:id/messages', async (req, res) => {
     }, { new: true, runValidators: true });
     if (!saved) throw new HttpError(409, 'Conversation changed or was deleted. Reload before retrying.');
     res.json({ conversation: saved, replayed: false });
+  } catch (error) {
+    if (executionStarted && !controller.signal.aborted) {
+      await executionFailedNotification(req.user._id, { resourceType: 'conversations', resourceId: existing._id, name: existing.title, eventId: input.requestId, status: error.statusCode });
+    }
+    throw error;
   } finally {
     res.off('close', disconnect);
     release();

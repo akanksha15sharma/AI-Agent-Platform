@@ -4,6 +4,7 @@ import { databaseReady } from '../middleware/databaseReady.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import Agent from '../models/Agent.js';
 import { HttpError } from '../utils/HttpError.js';
+import { agentCreatedNotification } from '../services/notifications.js';
 import { validateAgent } from '../validation/agent.js';
 
 const router = Router();
@@ -17,7 +18,9 @@ router.get('/', async (req, res) => {
   res.json(await Agent.find({ owner: req.user._id }).sort({ createdAt: -1 }));
 });
 router.post('/', async (req, res) => {
-  res.status(201).json(await Agent.create({ ...validateAgent(req.body), owner: req.user._id }));
+  const agent = await Agent.create({ ...validateAgent(req.body), owner: req.user._id });
+  await agentCreatedNotification(req.user._id, agent);
+  res.status(201).json(agent);
 });
 router.get('/:id', async (req, res) => {
   const agent = await Agent.findOne({ _id: req.params.id, owner: req.user._id });

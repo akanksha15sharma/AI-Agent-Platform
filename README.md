@@ -621,3 +621,126 @@ and browser/screen-reader verification remain required. A manual check should
 include typing quickly, keyboard selection across categories, opening each result
 type, clearing/dismissing search, and confirming another account's records never
 appear even with the same search terms.
+
+## Persistent navbar notifications
+
+The existing notification bell now reads a MongoDB `Notification` collection.
+It displays an unread badge (visually capped at 99+, with the full count in its
+accessible label), a paginated inbox, loading/error/retry states, read styling,
+mark-as-read, read-all, deletion, and links to the related resource. Opening an
+unread item marks it read before navigating. Counts come from the server rather
+than client-side decrements or assumptions that a bulk action always leaves zero.
+A failed count refresh is indicated rather than displayed as a fake zero.
+
+### Events and persistence
+
+Notifications are generated server-side for:
+
+- Successful agent creation, including agents created from templates.
+- A workflow completing all steps.
+- Chat or workflow execution failures after execution has begun, including
+  provider errors and execution timeouts.
+
+Rejected validation/authentication requests, disconnected drafts, start-limit
+rejections, and intentional cancellations do not create failure notifications.
+Agent creation notifications are written after the agent saves. Workflow terminal
+completion/error frames are sent after the notification write attempt, so a
+browser refresh triggered by that frame can read the new notification. Chat
+failure notification writes happen before the original execution error returns.
+
+The schema stores immutable owner and event key, event type, title, safe message,
+resource type/ID, nullable readAt, and timestamps. A null readAt means unread.
+Indexes support owner/newest-first listing, owner/unread counts, and a unique
+owner/event-key constraint. Event keys use the agent ID, workflow-run UUID, or
+conversation/message-request UUID. Insert-only upserts deduplicate delivery
+without resetting an existing notification's read state. API serialization removes
+owner/internal event keys and generates links only from known resource types.
+No prompts, generated outputs, API keys, or raw provider/database errors are
+stored in notification messages.
+
+Notification delivery is deliberately separate from the primary operation. A
+notification-storage failure is logged with a fixed safe message and does not
+turn a saved agent or completed workflow into an apparent failure. This is
+best-effort delivery, not a transactional outbox: a failed write or process crash
+can lose the alert, while a successfully stored alert survives reloads/restarts.
+Existing source resources are not modified when a notification is read/deleted.
+Notifications may remain after their target is deleted; destination routes still
+perform their normal ownership/existence checks. Workflow alerts link to the
+builder, not to a persistent execution-history record.
+
+### API and client structure
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /api/notifications?page=1` | Owned newest-first inbox, 20 items, more-page flag, unread count |
+| `GET /api/notifications/unread-count` | Owned unread count |
+| `PATCH /api/notifications/:id/read` | Idempotently set first readAt; return notification/count |
+| `PATCH /api/notifications/read-all` | Mark only this owner's unread documents; return count |
+| `DELETE /api/notifications/:id` | Delete only the owned item; return current count |
+
+All endpoints require the existing live session and include the authenticated
+owner in queries. Foreign or missing notification IDs return 404. Mutations use
+the existing trusted-Origin protection. Responses are no-store. Read-all only
+matches readAt:null, and repeated read-one calls preserve the first read timestamp.
+The count is fetched after mutations, so newly arriving unread items are not
+silently hidden by a hardcoded client zero.
+
+`NotificationsMenu` uses `useNotificationCount` for the badge and mounts
+`NotificationPanel` when opened. The panel loads and paginates actual records and
+performs mutations through `notifications.service`. Shared polling helpers refresh
+on visible-page intervals (30 seconds), focus/visibility changes, and same-browser
+`notifications:changed` events. Agent creation, workflow terminal events, and chat
+failures trigger those events through the existing request services. Mutations
+publish their returned count. Pending count polls are aborted when a newer count
+is applied; requests, timers, and event listeners clean up on unmount/logout.
+Other tabs/devices receive updates on polling or foreground refresh, not through
+WebSockets or push delivery.
+
+```mermaid
+flowchart TD
+    Agent[Agent creation] --> Writer[notifications service]
+    Workflow[Workflow completion/failure] --> Writer
+    Chat[Chat execution failure] --> Writer
+    Writer --> Store[(MongoDB Notification: owner + unique event key)]
+    API[Authenticated notifications routes] --> Store
+    Menu[NotificationsMenu] --> Count[useNotificationCount]
+    Count --> API
+    Menu --> Panel[NotificationPanel: list/read/read-all/delete]
+    Panel --> API
+    Events[Local action events, focus, visible polling] --> Count
+    Events --> Panel
+    Panel --> Resource[Owned agent, workflow, or conversation route]
+```
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Navbar bell
+    participant Action as Existing action/execution API
+    participant Writer as Notification service
+    participant DB as MongoDB
+    participant Inbox as Notifications API
+    User->>Action: Create agent or execute workflow/chat
+    Action->>Writer: Successful creation/completion or actual failure event
+    Writer->>DB: Insert-only upsert with owner + event key
+    Action-->>UI: Original action result / terminal execution frame
+    UI->>Inbox: Refresh unread count with cookie
+    Inbox->>DB: Count unread for authenticated owner
+    Inbox-->>UI: Badge count
+    User->>UI: Open bell and read/delete an item
+    UI->>Inbox: Owned list or mutation request
+    Inbox->>DB: Query/update using owner and notification ID
+    DB-->>Inbox: Result and current unread count
+    Inbox-->>UI: Updated list/count
+    UI-->>User: Refresh badge and related-resource navigation
+```
+
+Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
+Notification tests cover polling lifecycle, badge formatting, server event hooks,
+deduplication/read-state preservation, pagination, all mutation ownership checks,
+private-data exclusion, cancellation exclusions, safe persistence failures, and
+primary-operation success when alert storage fails. Database/provider boundaries
+are stubbed. Live Atlas persistence and browser interactions remain unverified
+until tested in a reachable deployment. Manual check: create an agent, open its
+alert, complete/fail a workflow, mark all read, delete an unread alert, reload, and
+confirm another account cannot see or mutate those records.

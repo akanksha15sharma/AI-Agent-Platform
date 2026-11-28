@@ -6,6 +6,7 @@ import routes from '../routes/index.js';
 import { trustedOrigin } from '../middleware/trustedOrigin.js';
 import Agent from '../models/Agent.js';
 import User from '../models/User.js';
+import Notification from '../models/Notification.js';
 import Workflow from '../models/Workflow.js';
 import Conversation from '../models/Conversation.js';
 import Session from '../models/Session.js';
@@ -38,7 +39,7 @@ export const credentials = { name: 'Alice Example', email: 'alice@example.com', 
 export const agentInput = { name: 'Assistant', description: 'Helps users', instructions: 'Be helpful', category: 'support', status: 'draft' };
 
 export function mockDatabase(t) {
-  const users = new Map(), sessions = new Map(), agents = new Map(), conversations = new Map(), workflows = new Map();
+  const users = new Map(), sessions = new Map(), agents = new Map(), conversations = new Map(), workflows = new Map(), notifications = new Map();
   const originalState = mongoose.connection.readyState;
   mongoose.connection.readyState = 1;
   const restores = [];
@@ -131,6 +132,33 @@ export function mockDatabase(t) {
   });
   stub(Workflow, 'findOneAndDelete', async (filter) => { const row = [...workflows.values()].find((item) => matches(item, filter)); if (!row) return null; workflows.delete(row.id); return workflowCopy(row); });
   function assertValidOptions(options) { if (!options.runValidators) throw new Error('Workflow updates must validate'); }
+  const notificationCopy = (row) => row ? new Notification(row.toObject()) : null;
+  stub(Notification, 'init', async () => Notification);
+  stub(Notification, 'updateOne', async (filter, update) => {
+    const existing = [...notifications.values()].find((row) => matches(row, filter));
+    if (existing) return { matchedCount: 1, upsertedCount: 0 };
+    const row = new Notification({ ...update.$setOnInsert, createdAt: new Date(++tick) });
+    await row.validate(); notifications.set(row.id, row); return { upsertedCount: 1 };
+  });
+  stub(Notification, 'find', (filter) => {
+    let offset = 0;
+    return { sort() { return this; }, skip(value) { offset = value; return this; }, async limit(value) { return [...notifications.values()].filter((row) => matches(row, filter)).sort((a, b) => b.createdAt - a.createdAt).slice(offset, offset + value).map(notificationCopy); } };
+  });
+  stub(Notification, 'countDocuments', async (filter) => [...notifications.values()].filter((row) => matches(row, filter)).length);
+  stub(Notification, 'findOne', async (filter) => notificationCopy([...notifications.values()].find((row) => matches(row, filter))));
+  stub(Notification, 'findOneAndUpdate', async (filter, update) => {
+    const row = [...notifications.values()].find((item) => matches(item, filter));
+    if (!row) return null; row.set(update.$set); await row.validate(); return notificationCopy(row);
+  });
+  stub(Notification, 'updateMany', async (filter, update) => {
+    let modifiedCount = 0;
+    for (const row of notifications.values()) if (matches(row, filter)) { row.set(update.$set); modifiedCount++; }
+    return { modifiedCount };
+  });
+  stub(Notification, 'findOneAndDelete', async (filter) => {
+    const row = [...notifications.values()].find((item) => matches(item, filter));
+    if (!row) return null; notifications.delete(row.id); return notificationCopy(row);
+  });
   t.after(() => { restores.reverse().forEach((restore) => restore()); mongoose.connection.readyState = originalState; });
-  return { users, sessions, agents, conversations, workflows, stubModel: stub };
+  return { users, sessions, agents, conversations, workflows, notifications, stubModel: stub };
 }

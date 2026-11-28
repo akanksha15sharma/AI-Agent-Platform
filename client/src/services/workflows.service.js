@@ -15,6 +15,7 @@ export async function executeWorkflow(id, input, signal, onEvent, revision) {
     throw new ApiError(body?.message || 'Workflow could not start.', response.status, Number(response.headers.get('Retry-After')) || 0);
   }
   return readExecutionStream(response, (event) => {
+    if (event.type === 'completed' || event.type === 'error') window.dispatchEvent(new Event('notifications:changed'));
     if (event.type === 'error' && event.status === 401) window.dispatchEvent(new Event('auth:expired'));
     onEvent(event);
   });

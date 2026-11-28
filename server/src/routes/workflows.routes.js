@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { workflowCompletedNotification, executionFailedNotification } from '../services/notifications.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import Workflow from '../models/Workflow.js';
@@ -47,23 +49,31 @@ router.post('/:id/execute', async (req, res) => {
   let release;
   try { release = limiter.acquire(req.user._id); }
   catch (error) { if (error.statusCode === 429) error.message = 'Another workflow is running or the workflow start limit was reached. Wait before retrying.'; throw error; }
+  const runId = randomUUID();
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   const timer = setTimeout(() => controller.abort(new HttpError(504, 'Workflow exceeded the 120-second execution limit.')), 120000);
   res.once('close', disconnect);
-  const emit = (event) => { if (!res.destroyed) res.write(JSON.stringify(event) + '\n'); };
+  let completedEvent;
+  const writeEvent = (event) => { if (!res.destroyed) res.write(JSON.stringify(event) + '\n'); };
+  const emit = (event) => { if (event.type === 'completed') completedEvent = event; else writeEvent(event); };
   try {
     res.setHeader('Content-Type', 'application/x-ndjson');
     res.setHeader('Cache-Control', 'no-store, no-transform');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
     await runWorkflow(workflow.toObject(), input, { owner: req.user._id, sessionId: req.sessionId, signal: controller.signal, emit });
+    await workflowCompletedNotification(req.user._id, workflow, runId);
+    writeEvent(completedEvent);
   } catch (caught) {
     const error = controller.signal.reason instanceof HttpError ? controller.signal.reason : caught;
     if (controller.signal.aborted && error.statusCode !== 504) emit({ type: 'cancelled', message: 'Workflow cancelled.' });
-    else emit({ type: 'error', status: error instanceof HttpError ? error.statusCode : 500,
+    else {
+      await executionFailedNotification(req.user._id, { resourceType: 'workflows', resourceId: workflow._id, name: workflow.name, eventId: runId, status: error.statusCode });
+      emit({ type: 'error', status: error instanceof HttpError ? error.statusCode : 500,
       message: error instanceof HttpError ? error.message : 'Workflow execution failed. Please try again.',
       retryAfter: error instanceof HttpError ? error.retryAfter || 0 : 0 });
+    }
   } finally {
     clearTimeout(timer); res.off('close', disconnect); release();
     if (!res.destroyed) res.end();
