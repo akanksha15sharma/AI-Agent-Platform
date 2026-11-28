@@ -132,5 +132,5 @@ export function mockDatabase(t) {
   stub(Workflow, 'findOneAndDelete', async (filter) => { const row = [...workflows.values()].find((item) => matches(item, filter)); if (!row) return null; workflows.delete(row.id); return workflowCopy(row); });
   function assertValidOptions(options) { if (!options.runValidators) throw new Error('Workflow updates must validate'); }
   t.after(() => { restores.reverse().forEach((restore) => restore()); mongoose.connection.readyState = originalState; });
-  return { users, sessions, agents, conversations, workflows };
+  return { users, sessions, agents, conversations, workflows, stubModel: stub };
 }

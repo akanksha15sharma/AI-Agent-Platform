@@ -510,3 +510,114 @@ call. Database and Gemini boundaries are stubbed; live Atlas/Gemini and browser
 interactions still need a deployment check. A manual check is: add two agents,
 connect/save/reload, execute a small prompt, inspect both outputs, cancel a second
 run, and confirm a separate account cannot load or execute the workflow.
+
+## Navbar global search
+
+The existing navbar search now combines Agents, Conversations, Templates, and
+Workflows. Press `/` outside an editable field to focus it, type 2–100 characters,
+use Up/Down to select a result, and press Enter to navigate. Selection wraps at
+the ends. Home/End jump through an active result list; Escape dismisses it.
+Moving focus or clicking outside the search closes it. Results also work as
+normal links, including opening a link in another tab.
+
+`useGlobalSearch` normalizes whitespace and waits 300 ms before requesting private
+records. Each new query, close, or unmount clears the timer and aborts the prior
+request. An active/cancelled guard also ignores an old response if its fetch
+implementation does not honor abort. Short queries make no API request. Loading,
+no-results, error/retry, and clear states are explicit. Stable category-plus-ID
+selection keys preserve the selected template when saved-record results arrive.
+Combobox/listbox semantics and active-descendant IDs keep input focus during
+keyboard navigation, with categorized groups and result announcements.
+
+### Search logic and ownership
+
+`GET /api/search?q=...` uses the existing database/authentication middleware and
+returns no-store responses. The server trims/collapses whitespace, rejects
+missing, non-string, short, or oversized queries, and escapes regex metacharacters
+before building case-insensitive literal substring searches. Every word must
+match at least one allowed field of a record:
+
+| Category | Searchable fields | Destination |
+| --- | --- | --- |
+| Agents | Name, description, category | `/agents/:id` |
+| Conversations | Title, saved agent name, embedded message content | `/conversations/:id` |
+| Workflows | Name, description | `/workflows/:id` |
+| Templates | Local catalog name, description, category, tags | `/explore?preview=:templateId` |
+
+The three MongoDB queries run in parallel. Each filter includes the authenticated
+owner alongside AND-of-OR word matching; user-supplied owner parameters are
+ignored. Ownerless agents and other users' records are excluded. Query projections
+return only IDs, labels, subtitles, and update timestamps; conversation text is
+searchable but never returned as a search excerpt or transcript. API response
+mapping further restricts the returned fields to result labels and links.
+Existing detail routes independently enforce ownership when a result is opened.
+
+Saved results are sorted by newest update and capped at five per category. The
+server requests six to indicate that more matches exist without an expensive
+total count. Each query has a three-second database execution limit. Existing
+owner indexes scope the reads, while substring matching still scans candidate
+fields within that owner's records. No fuzzy ranking, text-search service,
+new schema, or index migration is introduced.
+
+Templates are predefined public configuration data already bundled with the
+frontend. They are searched locally using the same catalog filter as the
+marketplace and merged into the categorized list, avoiding catalog duplication
+on the server. They remain usable if private-record search fails; the UI clearly
+shows that failure rather than reporting a complete empty result. The marketplace
+now resolves a `preview` URL parameter so a template result opens the actual
+instruction preview directly, with Use Template still leading to the existing
+prefilled creation form.
+
+```mermaid
+flowchart TD
+    Navbar[SearchBar: combobox, grouped results, keyboard control] --> Hook[useGlobalSearch]
+    Hook --> Timer[300 ms scheduler and AbortController]
+    Hook --> Catalog[Existing templateCatalog filter]
+    Timer --> Client[search.service: credentialed GET]
+    Client --> Route[search.routes: authenticate and validate]
+    Route --> Service[searchOwnedRecords]
+    Service --> Agents[(Owned agents)]
+    Service --> Conversations[(Owned conversations)]
+    Service --> Workflows[(Owned workflows)]
+    Catalog --> Merge[Categorized result list]
+    Client --> Merge
+    Merge --> Navbar
+    Navbar --> Navigate[Existing detail routes or template preview]
+```
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Navbar search
+    participant Hook as Debounce scheduler
+    participant API as GET /api/search
+    participant DB as MongoDB
+    User->>UI: Type query
+    UI->>UI: Match bundled templates immediately
+    UI->>Hook: Schedule private search
+    Note over Hook: Cancel previous timer/request
+    Hook->>API: After 300 ms, cookie + encoded query
+    API->>API: Verify session, validate query, escape literals
+    par Agents
+        API->>DB: Owner + allowed-field word filters
+    and Conversations
+        API->>DB: Owner + title/agent/message filters
+    and Workflows
+        API->>DB: Owner + name/description filters
+    end
+    DB-->>API: Bounded, projected results
+    API-->>UI: Three saved-record groups and more-match flags
+    UI->>UI: Merge with template group, ignoring stale responses
+    User->>UI: Arrow keys + Enter, or click
+    UI-->>User: Navigate to selected result
+```
+
+Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
+Search tests cover timer cancellation, abort-ignoring stale responses, keyboard
+indices, template preview destinations, tenant isolation, body/projection privacy,
+literal regex characters, multiword matching, per-category limits, validation,
+and safe failures. Database tests use fixture-backed query stubs; live MongoDB
+and browser/screen-reader verification remain required. A manual check should
+include typing quickly, keyboard selection across categories, opening each result
+type, clearing/dismissing search, and confirming another account's records never
+appear even with the same search terms.
