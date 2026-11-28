@@ -11,13 +11,16 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node src/tests/agents.test.js"
+    "test": "node src/tests/run.js"
   },
   "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cookie": "^0.7.2",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
+    "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.12.1"
   }
 }

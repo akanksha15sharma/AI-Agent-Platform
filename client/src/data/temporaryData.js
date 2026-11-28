@@ -6,11 +6,6 @@
  * find and delete when the real API replaces it.
  * ------------------------------------------------------------------------- */
 
-export const TEMP_CURRENT_USER = {
-  name: 'Alex Morgan',
-  email: 'alex@example.com',
-};
-
 export const TEMP_DASHBOARD_STATS = {
   totalAgents: 12,
   activeAgents: 8,

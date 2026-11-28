@@ -1,12 +1,13 @@
 import { Link, NavLink } from 'react-router-dom';
 import { Bot, X } from 'lucide-react';
 import { navItems } from '../../config/navigation';
-import { TEMP_CURRENT_USER } from '../../data/temporaryData';
+import { useAuth } from '../../auth/AuthContext';
 import Avatar from '../ui/Avatar';
 import IconButton from '../ui/IconButton';
 import { cn } from '../../utils/cn';
 
 export default function Sidebar({ open, onClose }) {
+  const { user } = useAuth();
   return (
     <>
       <div
@@ -80,12 +81,12 @@ export default function Sidebar({ open, onClose }) {
             onClick={onClose}
             className="flex items-center gap-3 rounded-lg p-2 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
           >
-            <Avatar name={TEMP_CURRENT_USER.name} />
+            <Avatar name={user.name} />
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium text-slate-900">
-                {TEMP_CURRENT_USER.name}
+                {user.name}
               </span>
-              <span className="block truncate text-xs text-slate-500">{TEMP_CURRENT_USER.email}</span>
+              <span className="block truncate text-xs text-slate-500">{user.email}</span>
             </span>
           </Link>
         </div>

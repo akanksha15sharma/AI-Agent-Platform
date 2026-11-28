@@ -1,5 +1,7 @@
 import { createBrowserRouter } from 'react-router-dom';
 import { Compass, MessagesSquare, Settings, Workflow } from 'lucide-react';
+import ProtectedRoute from '../auth/ProtectedRoute';
+import AuthPage from '../pages/AuthPage';
 import DashboardLayout from '../layouts/DashboardLayout';
 import AgentsPage from '../pages/AgentsPage';
 import AgentEditorPage from '../pages/AgentEditorPage';
@@ -13,6 +15,9 @@ const planned = (title, icon, description) => (
 );
 
 export const router = createBrowserRouter([
+  { path: '/login', element: <AuthPage key="login" /> },
+  { path: '/register', element: <AuthPage key="register" register /> },
+  { element: <ProtectedRoute />, children: [
   {
     path: '/',
     element: <DashboardLayout />,
@@ -29,4 +34,5 @@ export const router = createBrowserRouter([
       { path: '*', element: <NotFoundPage /> },
     ],
   },
+  ] },
 ]);
