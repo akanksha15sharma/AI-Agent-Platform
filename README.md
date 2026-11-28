@@ -381,3 +381,132 @@ with stubbed persistence, checking owner isolation and invalid input. Native
 dialog behavior and live MongoDB saving still require a browser/deployment check:
 preview, close with Escape, use a template, customize it, save, reload its details,
 and confirm the template remains unchanged for the next use.
+
+## Visual sequential workflows
+
+Open Workflows and choose Create workflow. Add owned agents from the palette,
+connect adjacent steps with Connect or Connect all, and reorder with drag-and-drop
+or the keyboard-accessible Up/Down controls. Remove works on any step. A connected
+chain is rewired in its new order after a move/removal; partial drafts keep only
+links that remain valid. Up to 8 steps are supported, including repeated uses of
+the same agent with distinct node IDs. This editor represents a linear chain;
+branches, cycles, and non-adjacent edges are rejected on the server.
+
+Definitions may be saved as empty or disconnected drafts. Execution requires a
+saved, connected chain with available agents and no unsaved editor changes.
+The list supports loading, retry, empty states, and confirmed deletion. Missing
+agents remain visible as unavailable nodes so users can repair the definition.
+
+### Architecture and schema
+
+`Workflow` stores an immutable owner reference, name, description, ordered steps
+`[{ id: UUID, agentId: ObjectId }]`, connections `[{ from, to }]`, revision, and
+timestamps. It has an owner/updatedAt index. Definitions contain references,
+not copies of agent instructions or API keys. A title/graph update includes the
+expected revision and atomically increments it; stale edits receive 409.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/workflows` | List owned definitions |
+| `POST /api/workflows` | Validate and create an owned draft/chain |
+| `GET /api/workflows/:id` | Load an owned definition |
+| `PUT /api/workflows/:id` | Save with expected revision |
+| `DELETE /api/workflows/:id` | Delete an owned definition |
+| `POST /api/workflows/:id/execute` | Stream sequential execution for `{ input, revision }` |
+
+```mermaid
+flowchart TD
+    List[WorkflowsPage] --> Editor[WorkflowEditorPage]
+    Editor --> Builder[WorkflowBuilder: draft, saved revision, execution state]
+    Builder --> Canvas[WorkflowCanvas: nodes, connections, reorder]
+    Builder --> Panel[ExecutionPanel: input, progress, outputs, cancel]
+    Builder --> Service[workflows.service]
+    Service --> Routes[Express workflows.routes]
+    Routes --> DB[(MongoDB Workflow / Agent / Session)]
+    Routes --> Runner[runWorkflow orchestrator]
+    Runner --> DB
+    Runner --> Gemini[Existing generateReply service]
+    Gemini --> Provider[Gemini API]
+    Routes --> Stream[NDJSON response]
+    Stream --> Reader[executionStream decoder]
+    Reader --> Reducer[reduceExecution]
+    Reducer --> Builder
+```
+
+### Execution and cancellation
+
+Before opening a stream, the API authenticates, loads the owned workflow,
+checks its expected revision and connectivity, validates an initial input of up
+to 8,000 characters, and verifies ownership of every referenced agent. Client
+steps, prompts, names, or ownership values never control execution. The topology
+is a snapshot of that saved definition, so mid-run definition edits do not change
+its order. Agent instructions are read from the owned agent at each step.
+
+The response uses `application/x-ndjson`: `start`, `step_started`,
+`step_completed`, and a terminal `completed`, `error`, or `cancelled` event.
+Each event is one JSON line. The client handles chunk boundaries and split UTF-8
+characters, and treats a connection ending without a terminal event as an error.
+Errors before streaming use the normal JSON/HTTP error path; errors after headers
+are sent use a terminal error frame with safe status/message/retry information.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as WorkflowBuilder
+    participant API as Express runner
+    participant DB as MongoDB
+    participant Gemini
+    User->>UI: Save and run
+    UI->>API: Cookie + initial input + expected revision
+    API->>DB: Verify session, owned definition, and all agent references
+    API-->>UI: Stream start
+    loop Each step in the saved order
+        API->>DB: Recheck workflow, agent ownership, and live session
+        API-->>UI: step_started with input
+        API->>Gemini: Current saved instructions + previous output as user input
+        Gemini-->>API: Reply
+        API-->>UI: step_completed with output
+    end
+    API-->>UI: completed with final output
+    opt Cancel or leave during execution
+        User->>UI: Cancel / navigate away
+        UI->>API: Abort HTTP request
+        API->>Gemini: Abort active request
+        Note over API: No remaining steps are started
+    end
+```
+
+The first agent receives the user's starting input. Every following agent
+receives exactly the previous output, up to the existing 12,000-character Gemini
+response cap. Session revocation, a removed workflow/agent, a provider error, or
+cancellation stops subsequent steps. Already completed outputs remain visible.
+Output truncation is disclosed in the UI before that text feeds the next step.
+There are no automatic retries that could duplicate paid calls.
+
+A per-process limiter allows one active workflow per user and five starts per
+minute. Upstream rate limits retain their retry delay in the stream/UI. Runs have
+a 120-second overall deadline, plus the Gemini service's 45-second per-call
+limit. The frontend AbortController cancels on Stop/navigation; response close
+aborts the server controller and active Gemini fetch. Timers, close listeners,
+and the local concurrency slot are released in a finally block.
+
+Workflow definitions persist in MongoDB. Execution input, progress, and outputs
+are request-scoped and kept in component memory; reload/navigation cancels a run
+and does not resume it. This implementation has no durable background job queue
+or execution-history collection. Editing the graph clears the displayed run
+results. Workflow runs do not create chat conversation documents, so dashboard
+saved-chat metrics continue to measure conversations rather than workflow calls.
+For multi-instance hosting, use shared rate accounting; configure proxies to
+allow streaming long-lived requests rather than buffering the entire response.
+
+### Verification
+
+Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
+Workflow tests cover graph validation/reordering/removal, UTF-8 streaming and
+incomplete streams, owned definition CRUD, revision conflicts, sequential prompt
+and output handoff, safe provider errors, concurrent starts, rate limits,
+session revocation, deleted agents, and cancellation before/during a provider
+call. Database and Gemini boundaries are stubbed; live Atlas/Gemini and browser
+interactions still need a deployment check. A manual check is: add two agents,
+connect/save/reload, execute a small prompt, inspect both outputs, cancel a second
+run, and confirm a separate account cannot load or execute the workflow.

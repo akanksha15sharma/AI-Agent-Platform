@@ -13,3 +13,4 @@ await import('./chat.test.js');
 await import('./conversations.test.js');
 await import('./dashboard.test.js');
 await import('./templates.test.js');
+await import('./workflows.test.js');

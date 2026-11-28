@@ -1,10 +1,12 @@
 import { createBrowserRouter } from 'react-router-dom';
-import { Settings, Workflow } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import ProtectedRoute from '../auth/ProtectedRoute';
 import AuthPage from '../pages/AuthPage';
 import DashboardLayout from '../layouts/DashboardLayout';
 import ChatHistoryPage from '../pages/ChatHistoryPage';
 import ConversationPage from '../pages/ConversationPage';
+import WorkflowsPage from '../pages/WorkflowsPage';
+import WorkflowEditorPage from '../pages/WorkflowEditorPage';
 import TemplateMarketplacePage from '../pages/TemplateMarketplacePage';
 import AgentsPage from '../pages/AgentsPage';
 import AgentEditorPage from '../pages/AgentEditorPage';
@@ -31,7 +33,9 @@ export const router = createBrowserRouter([
       { path: 'agents/:agentId', element: <AgentDetailPage /> },
       { path: 'agents/:agentId/edit', element: <AgentEditorPage /> },
       { path: 'explore', element: <TemplateMarketplacePage /> },
-      { path: 'workflows', element: planned('Workflows', Workflow, 'Workflows are planned for an upcoming step.') },
+      { path: 'workflows', element: <WorkflowsPage /> },
+      { path: 'workflows/new', element: <WorkflowEditorPage /> },
+      { path: 'workflows/:workflowId', element: <WorkflowEditorPage /> },
       { path: 'chat-history', element: <ChatHistoryPage /> },
       { path: 'conversations/:conversationId', element: <ConversationPage /> },
       { path: 'settings', element: planned('Settings', Settings, 'Account and workspace settings are planned for an upcoming step.') },

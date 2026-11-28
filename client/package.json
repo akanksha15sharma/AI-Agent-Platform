@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node src/tests/templates.test.js"
+    "test": "node src/tests/run.js"
   },
   "dependencies": {
     "lucide-react": "^1.72.0",

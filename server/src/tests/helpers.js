@@ -6,15 +6,18 @@ import routes from '../routes/index.js';
 import { trustedOrigin } from '../middleware/trustedOrigin.js';
 import Agent from '../models/Agent.js';
 import User from '../models/User.js';
+import Workflow from '../models/Workflow.js';
 import Conversation from '../models/Conversation.js';
 import Session from '../models/Session.js';
 
 let nextIp = 1;
-export function request(path, { method = 'GET', body, cookie, origin = 'http://localhost:5174', ip = `test-${nextIp++}` } = {}) {
+export function request(path, { method = 'GET', body, cookie, origin = 'http://localhost:5174', ip = `test-${nextIp++}`, onStreamEvent } = {}) {
   return new Promise((resolve, reject) => {
-    const result = { status: 200, headers: {}, body: undefined };
+    const result = { status: 200, headers: {}, body: undefined, events: [] };
     const res = Object.assign(new EventEmitter(), {
       setHeader(key, value) { result.headers[key.toLowerCase()] = value; },
+      flushHeaders() { result.streaming = true; },
+      write(chunk) { const event = JSON.parse(chunk); result.events.push(event); onStreamEvent?.(event, res); return true; },
       status(value) { result.status = value; return this; },
       cookie(name, value, options) { result.headers['set-cookie'] = serialize(name, value, { ...options, maxAge: options.maxAge / 1000 }); return this; },
       clearCookie(name, options) { result.headers['set-cookie'] = serialize(name, '', { ...options, expires: new Date(0) }); return this; },
@@ -35,7 +38,7 @@ export const credentials = { name: 'Alice Example', email: 'alice@example.com', 
 export const agentInput = { name: 'Assistant', description: 'Helps users', instructions: 'Be helpful', category: 'support', status: 'draft' };
 
 export function mockDatabase(t) {
-  const users = new Map(), sessions = new Map(), agents = new Map(), conversations = new Map();
+  const users = new Map(), sessions = new Map(), agents = new Map(), conversations = new Map(), workflows = new Map();
   const originalState = mongoose.connection.readyState;
   mongoose.connection.readyState = 1;
   const restores = [];
@@ -115,6 +118,19 @@ export function mockDatabase(t) {
     const row = [...conversations.values()].find((item) => matches(item, filter));
     if (!row) return null; conversations.delete(row.id); return copy(row);
   });
+  const workflowCopy = (row) => row ? new Workflow(row.toObject()) : null;
+  stub(Workflow, 'create', async (values) => { const row = new Workflow({ ...values, createdAt: new Date(++tick), updatedAt: new Date(tick) }); await row.validate(); workflows.set(row.id, row); return workflowCopy(row); });
+  stub(Workflow, 'find', (filter) => ({ sort: async () => [...workflows.values()].filter((row) => matches(row, filter)).sort((a, b) => b.updatedAt - a.updatedAt).map(workflowCopy) }));
+  stub(Workflow, 'findOne', async (filter) => workflowCopy([...workflows.values()].find((row) => matches(row, filter))));
+  stub(Workflow, 'findOneAndUpdate', async (filter, update, options) => {
+    assertValidOptions(options);
+    const row = [...workflows.values()].find((item) => matches(item, filter));
+    if (!row) return null;
+    row.set(update.$set); row.revision += update.$inc.revision; row.updatedAt = new Date(++tick);
+    await row.validate(); return workflowCopy(row);
+  });
+  stub(Workflow, 'findOneAndDelete', async (filter) => { const row = [...workflows.values()].find((item) => matches(item, filter)); if (!row) return null; workflows.delete(row.id); return workflowCopy(row); });
+  function assertValidOptions(options) { if (!options.runValidators) throw new Error('Workflow updates must validate'); }
   t.after(() => { restores.reverse().forEach((restore) => restore()); mongoose.connection.readyState = originalState; });
-  return { users, sessions, agents, conversations };
+  return { users, sessions, agents, conversations, workflows };
 }
