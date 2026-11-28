@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, MessagesSquare, Zap } from 'lucide-react';
+import { Bot, MessageSquareText, MessagesSquare, Zap } from 'lucide-react';
 import StatCard from './StatCard';
 
 export default function StatsGrid({ stats }) {
@@ -6,7 +6,7 @@ export default function StatsGrid({ stats }) {
     { label: 'Total agents', value: stats.totalAgents, icon: Bot, tone: 'brand' },
     { label: 'Active agents', value: stats.activeAgents, icon: Zap, tone: 'emerald' },
     { label: 'Total conversations', value: stats.totalConversations, icon: MessagesSquare, tone: 'sky' },
-    { label: 'Tasks completed', value: stats.tasksCompleted, icon: CheckCircle2, tone: 'amber' },
+    { label: 'Saved messages', value: stats.totalMessages, icon: MessageSquareText, tone: 'amber', description: `${stats.userMessages.toLocaleString()} sent · ${stats.assistantMessages.toLocaleString()} AI replies` },
   ];
 
   return (

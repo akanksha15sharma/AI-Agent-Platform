@@ -213,3 +213,90 @@ ownership, revisions, duplicate requests, failure cleanup, pagination, and agent
 deletion behavior. A live check still requires reachable Atlas and a Gemini key:
 create a conversation, send a message, reload and resume it, rename it, verify
 another account cannot access its URL, then delete it and confirm it stays gone.
+
+## Real dashboard analytics
+
+`GET /api/dashboard?days=14` requires the existing authenticated session. The only
+chart periods accepted are 7, 14, and 30 days. The owner always comes from
+`req.user._id`; client owner/user parameters cannot change it. Responses are
+`Cache-Control: no-store`, and both aggregations have a 10-second execution cap.
+No new schema or migration is required.
+
+`server/src/services/dashboard.js` runs two MongoDB aggregations in parallel:
+
+| Collection | Aggregation work |
+| --- | --- |
+| Agents | Owner `$match`, then `$facet` for total/active counts, four newest agents, and creation/latest-update activity |
+| Conversations | Owner `$match`, project only message role/time and metadata, then `$facet` for totals, daily messages, daily conversation starts, and creation/latest-reply activity |
+
+The owner is explicitly cast to an ObjectId because Mongoose does not cast
+aggregation stages. Putting the indexed owner match first excludes other users
+and ownerless legacy agents before any grouping. Existing owner indexes support
+this initial match. Recent agent responses omit instructions. Message content,
+lease tokens, and authentication data are never included in analytics results.
+
+Lifetime message counts use `$size`, `$filter`, and `$sum` on stored message
+arrays. Daily usage uses `$unwind`, a message-timestamp range match, and `$group`
+with `$dateToString` in UTC. Conversation-start buckets use conversation
+`createdAt`, so renaming a conversation does not count as new usage. The service
+fills missing UTC dates with zeros, merges/sorts recent activity from both
+collections, and returns eight events at most. Activity is derived from current
+saved records: creations, each agent's latest update, and each conversation's
+latest saved reply. It is not a permanent audit trail of every edit or deletion.
+
+```mermaid
+flowchart TD
+    Page[DashboardPage] --> Header[WelcomeHeader: authenticated profile]
+    Page --> Hook[useDashboard: period, loading, error, refresh]
+    Hook --> Service[dashboard.service: credentialed request]
+    Hook --> Stats[StatsGrid]
+    Stats --> Card[StatCard: lifetime totals and message breakdown]
+    Hook --> Charts[UsageCharts]
+    Charts --> Messages[Stacked user and AI messages per UTC day]
+    Charts --> Starts[Conversations started per UTC day]
+    Hook --> Agents[RecentAgents]
+    Hook --> Activity[RecentActivity and ActivityItem]
+```
+
+Charts use native SVG, hover titles, legends, and expandable daily-data tables.
+They show independent empty states for periods without messages or conversation
+starts. The page shows loading placeholders, request-error retry controls, and
+zero totals for an empty account. Failed requests never silently become zero
+analytics. Changing periods/unmounting aborts the previous fetch so a stale
+response cannot replace the current dashboard. Refresh fetches the latest saved
+inventory; visiting the dashboard again also refetches it.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as DashboardPage and useDashboard
+    participant API as GET /api/dashboard
+    participant DB as MongoDB
+    User->>UI: Open dashboard, refresh, or change period
+    UI->>API: Cookie + days=7/14/30
+    API->>DB: Verify session and user
+    par Agent analytics
+        API->>DB: Match owner, facet counts/recent agents/activity
+    and Conversation analytics
+        API->>DB: Match owner, facet counts/daily usage/activity
+    end
+    DB-->>API: Aggregated results without message bodies
+    API->>API: Fill empty UTC days and merge latest events
+    API-->>UI: Stats, series, recent agents, activity, generatedAt
+    UI-->>User: Render cards, charts, lists, or explicit error/empty states
+```
+
+Totals describe currently retained data: deleting a conversation removes its
+messages from these counts, while conversations for deleted agents still count
+if the owner retained them. Active agents means agents whose saved status is
+`active`. Usage measures saved messages, not attempted generations, tokens, cost,
+or billing. Charts include today as a partial UTC day. The two collections are
+read independently rather than under a cross-collection snapshot transaction;
+a concurrent write may be reflected on the next refresh.
+
+Dashboard tests cover tenant scoping, rejected period values, safe database
+errors, empty accounts, lifetime totals, date gaps, year/leap-day boundaries,
+and bounded recent activity. The database boundary returns aggregate fixtures;
+pipeline contracts are checked, but this suite does not execute MongoDB's
+aggregation engine. A live Atlas/browser check is still required to validate
+query execution against a running deployment.

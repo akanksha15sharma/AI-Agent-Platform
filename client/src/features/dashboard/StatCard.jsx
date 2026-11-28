@@ -8,7 +8,7 @@ const tones = {
   amber: 'bg-amber-50 text-amber-600',
 };
 
-export default function StatCard({ icon: Icon, label, value, tone = 'brand' }) {
+export default function StatCard({ icon: Icon, label, value, description, tone = 'brand' }) {
   return (
     <Card className="p-5 transition-shadow duration-200 hover:shadow-md">
       <div className="flex items-center justify-between gap-3">
@@ -20,6 +20,7 @@ export default function StatCard({ icon: Icon, label, value, tone = 'brand' }) {
       <p className="mt-3 text-3xl font-semibold tracking-tight tabular-nums">
         {value.toLocaleString('en-US')}
       </p>
+      {description && <p className="mt-2 text-xs text-slate-500">{description}</p>}
     </Card>
   );
 }

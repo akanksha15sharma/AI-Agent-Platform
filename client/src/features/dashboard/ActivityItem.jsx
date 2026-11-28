@@ -1,8 +1,9 @@
+import { Link } from 'react-router-dom';
 import { cn } from '../../utils/cn';
 import { activityMeta } from './activityMeta';
 
 export default function ActivityItem({ item }) {
-  const { icon: Icon, style } = activityMeta[item.type];
+  const { icon: Icon, style } = activityMeta[item.type] || activityMeta.update;
 
   return (
     <li className="flex gap-3 px-5 py-4">
@@ -11,9 +12,10 @@ export default function ActivityItem({ item }) {
       </span>
       <div className="min-w-0">
         <p className="text-sm leading-relaxed text-slate-600">
-          <span className="font-medium text-slate-900">{item.agent}</span> {item.message}
+          <Link to={item.href} className="font-medium text-slate-900 hover:text-brand-600 hover:underline">{item.agent}</Link> {item.message}
+          {item.subject && <span className="block truncate text-xs text-slate-500">{item.subject}</span>}
         </p>
-        <p className="mt-0.5 text-xs text-slate-500">{item.time}</p>
+        <time dateTime={item.occurredAt} className="mt-0.5 block text-xs text-slate-500">{new Date(item.occurredAt).toLocaleString()}</time>
       </div>
     </li>
   );

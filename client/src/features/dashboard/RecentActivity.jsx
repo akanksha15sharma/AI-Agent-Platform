@@ -14,7 +14,7 @@ export default function RecentActivity({ items, className }) {
           <EmptyState
             icon={Activity}
             title="No activity yet"
-            description="Conversations and completed tasks will show up here."
+            description="Agent changes, new conversations, and the latest saved replies will appear here."
           />
         ) : (
           <ol className="divide-y divide-slate-100">

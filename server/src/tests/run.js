@@ -11,3 +11,4 @@ await import('./agents.test.js');
 await import('./auth.test.js');
 await import('./chat.test.js');
 await import('./conversations.test.js');
+await import('./dashboard.test.js');
