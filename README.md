@@ -300,3 +300,84 @@ and bounded recent activity. The database boundary returns aggregate fixtures;
 pipeline contracts are checked, but this suite does not execute MongoDB's
 aggregation engine. A live Atlas/browser check is still required to validate
 query execution against a running deployment.
+
+## Agent Template Marketplace
+
+The protected `/explore` route is now a marketplace of 12 predefined starters
+across support, research, engineering, marketing, data, and productivity. The
+sidebar links to it as Templates. These are curated configuration starters,
+not public user agents; browsing or previewing never creates a MongoDB document
+or calls Gemini. The bundled catalog loads synchronously, so it has no separate
+network loading state.
+
+`client/src/features/templates/templateCatalog.js` contains stable IDs, names,
+descriptions, categories, saved-instruction starters, search tags, and example
+user prompts. The catalog and nested lists are frozen. Search is case-insensitive
+and matches every word against names, descriptions, categories, and tags. Search
+and category filters combine, with query-aware category counts and a resettable
+empty-results state. Filter values live in URL search parameters.
+
+Template cards expose Preview and Use Template. Preview uses a native modal
+`dialog` with a labelled title, keyboard focus containment, Escape/backdrop/close
+controls, and page-scroll restoration. It shows the full instructions and sample
+prompts, not fabricated model responses.
+
+```mermaid
+flowchart TD
+    Marketplace[TemplateMarketplacePage] --> Filters[TemplateFilters]
+    Marketplace --> Cards[TemplateCard grid]
+    Marketplace --> Preview[TemplatePreview dialog]
+    Catalog[Immutable templateCatalog] --> Marketplace
+    Cards --> Creation[AgentEditorPage: template query parameter]
+    Preview --> Creation
+    Catalog --> Creation
+    Creation --> Form[Existing AgentForm with editable initialValues]
+    Form --> Service[Existing agents.service saveAgent]
+```
+
+Use Template navigates to `/agents/new?template=<stable-id>`. The editor resolves
+that ID from the catalog, copies only name, description, instructions, and
+category, and sets status to draft. IDs, ownership, tags, and catalog metadata
+are not copied into form data. Prefilling survives a page reload because it uses
+the URL rather than navigation-only state. Each form starts with an independent
+copy, so customization never changes the original template. Switching templates
+resets the create form. Unknown template IDs show recovery links instead of
+silently choosing a different template. Existing edit routes ignore template
+parameters and continue to load the saved agent from the API.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Market as Marketplace
+    participant Editor as AgentEditorPage and AgentForm
+    participant API as Existing POST /api/agents
+    participant DB as MongoDB
+    User->>Market: Search, filter, preview
+    Market-->>User: Matching templates and full instructions
+    User->>Market: Use Template
+    Market->>Editor: Navigate with template ID
+    Editor->>Editor: Resolve template and copy editable draft fields
+    User->>Editor: Customize and submit
+    Editor->>API: Edited fields + authentication cookie
+    API->>API: Verify session and validate allowed fields
+    API->>DB: Create new agent with authenticated owner
+    DB-->>API: Saved agent
+    API-->>Editor: 201 + new agent ID
+    Editor-->>User: Navigate to new agent details
+```
+
+Saving reuses the existing API, with its validation, trusted-origin checks, and
+server-assigned owner. It always creates a new private agent; repeated uses of a
+template do not update or share another agent. The existing form retains loading,
+error, and validation states and keeps custom input after a failed save. Template
+creation can be cancelled back to the marketplace. No new backend endpoint,
+schema field, dependency, or database migration is required.
+
+Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
+Client tests exercise catalog coverage, search/filter combinations, immutability,
+URL round-tripping, missing IDs, and independent prefills. Backend tests validate
+every template and save customized copies through the real authenticated routes
+with stubbed persistence, checking owner isolation and invalid input. Native
+dialog behavior and live MongoDB saving still require a browser/deployment check:
+preview, close with Escape, use a template, customize it, save, reload its details,
+and confirm the template remains unchanged for the next use.

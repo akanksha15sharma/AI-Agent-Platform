@@ -1,10 +1,11 @@
 import { createBrowserRouter } from 'react-router-dom';
-import { Compass, Settings, Workflow } from 'lucide-react';
+import { Settings, Workflow } from 'lucide-react';
 import ProtectedRoute from '../auth/ProtectedRoute';
 import AuthPage from '../pages/AuthPage';
 import DashboardLayout from '../layouts/DashboardLayout';
 import ChatHistoryPage from '../pages/ChatHistoryPage';
 import ConversationPage from '../pages/ConversationPage';
+import TemplateMarketplacePage from '../pages/TemplateMarketplacePage';
 import AgentsPage from '../pages/AgentsPage';
 import AgentEditorPage from '../pages/AgentEditorPage';
 import AgentDetailPage from '../pages/AgentDetailPage';
@@ -29,7 +30,7 @@ export const router = createBrowserRouter([
       { path: 'agents/new', element: <AgentEditorPage /> },
       { path: 'agents/:agentId', element: <AgentDetailPage /> },
       { path: 'agents/:agentId/edit', element: <AgentEditorPage /> },
-      { path: 'explore', element: planned('Explore Agents', Compass, 'Discovering shared agents is planned for an upcoming step.') },
+      { path: 'explore', element: <TemplateMarketplacePage /> },
       { path: 'workflows', element: planned('Workflows', Workflow, 'Workflows are planned for an upcoming step.') },
       { path: 'chat-history', element: <ChatHistoryPage /> },
       { path: 'conversations/:conversationId', element: <ConversationPage /> },
