@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAgents } from '../hooks/useAgents';
 import { deleteAgent } from '../services/agents.service';
-import AgentChat from '../features/chat/AgentChat';
+import ConversationList from '../features/conversations/ConversationList';
 import AgentRequestState from '../features/agents/AgentRequestState';
 import { categoryMeta, statusMeta } from '../features/agents/agentMeta';
 import Button from '../components/ui/Button';
@@ -29,5 +29,5 @@ export default function AgentDetailPage() {
     <div><h2 className="mb-2 font-semibold">Instructions</h2><p className="whitespace-pre-wrap break-words text-slate-600">{agent.instructions}</p></div>
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {confirming ? <div className="space-y-3 rounded-lg border border-red-200 bg-red-50 p-4"><p>Delete this agent permanently?</p><div className="flex gap-3"><Button disabled={deleting} onClick={remove}>{deleting ? 'Deleting…' : 'Confirm deletion'}</Button><Button variant="secondary" disabled={deleting} onClick={() => { setConfirming(false); setError(''); }}>Cancel</Button></div></div> : <div className="flex gap-3"><Button to={`/agents/${agent.id}/edit`}>Edit agent</Button><Button variant="secondary" onClick={() => setConfirming(true)}>Delete agent</Button></div>}
-  </Card><AgentChat key={agent.id} agent={agent} /></>}</div>;
+  </Card><ConversationList key={agent.id} agent={agent} /></>}</div>;
 }

@@ -6,6 +6,7 @@ import routes from '../routes/index.js';
 import { trustedOrigin } from '../middleware/trustedOrigin.js';
 import Agent from '../models/Agent.js';
 import User from '../models/User.js';
+import Conversation from '../models/Conversation.js';
 import Session from '../models/Session.js';
 
 let nextIp = 1;
@@ -20,7 +21,7 @@ export function request(path, { method = 'GET', body, cookie, origin = 'http://l
       json(value) { result.body = JSON.parse(JSON.stringify(value)); resolve(result); },
       end() { resolve(result); },
     });
-    const req = { method, url: path, body, ip, headers: { origin, cookie } };
+    const req = { method, url: path, query: Object.fromEntries(new URL(path, 'http://test').searchParams), body, ip, headers: { origin, cookie } };
     const finish = (error) => {
       if (!error) return reject(new Error('Route did not respond'));
       errorHandler(error, req, res, reject);
@@ -34,7 +35,7 @@ export const credentials = { name: 'Alice Example', email: 'alice@example.com', 
 export const agentInput = { name: 'Assistant', description: 'Helps users', instructions: 'Be helpful', category: 'support', status: 'draft' };
 
 export function mockDatabase(t) {
-  const users = new Map(), sessions = new Map(), agents = new Map();
+  const users = new Map(), sessions = new Map(), agents = new Map(), conversations = new Map();
   const originalState = mongoose.connection.readyState;
   mongoose.connection.readyState = 1;
   const restores = [];
@@ -66,6 +67,54 @@ export function mockDatabase(t) {
     row.set(values); await row.validate(); return row;
   });
   stub(Agent, 'findOneAndDelete', async (filter) => { const row = agents.get(String(filter._id)); if (!owned(row, filter)) return null; agents.delete(row.id); return row; });
+  let tick = Date.now();
+  const copy = (row) => row ? new Conversation(row.toObject()) : null;
+  const matches = (row, filter) => {
+    if (!row) return false;
+    for (const [key, value] of Object.entries(filter)) {
+      if (key === 'leaseUntil') {
+        if (value.$lte && row.leaseUntil > value.$lte) return false;
+        if (value.$gt && row.leaseUntil <= value.$gt) return false;
+      } else if (String(row[key]) !== String(value)) return false;
+    }
+    return true;
+  };
+  stub(Conversation, 'create', async (values) => {
+    const row = new Conversation({ ...values, createdAt: new Date(++tick), updatedAt: new Date(tick) });
+    await row.validate(); conversations.set(row.id, row); return copy(row);
+  });
+  stub(Conversation, 'findOne', async (filter) => copy([...conversations.values()].find((row) => matches(row, filter))));
+  stub(Conversation, 'find', (filter) => {
+    let offset = 0;
+    const query = {
+      select() { return this; }, sort() { return this; }, skip(value) { offset = value; return this; },
+      async limit(value) {
+        return [...conversations.values()].filter((row) => matches(row, filter))
+          .sort((a, b) => b.updatedAt - a.updatedAt).slice(offset, offset + value)
+          .map((row) => { const json = row.toJSON(); delete json.messages; return json; });
+      },
+    };
+    return query;
+  });
+  async function updateConversation(filter, update, options = {}) {
+    const row = [...conversations.values()].find((item) => matches(item, filter));
+    if (!row) return null;
+    for (const [key, value] of Object.entries(update.$set || {})) row.set(key, value);
+    for (const [key, value] of Object.entries(update.$inc || {})) row.set(key, row[key] + value);
+    if (update.$push) row.messages.push(...update.$push.messages.$each);
+    if (options.timestamps !== false) row.updatedAt = new Date(++tick);
+    await row.validate();
+    return copy(row);
+  }
+  stub(Conversation, 'findOneAndUpdate', async (filter, update, options) => {
+    if (!options.runValidators) throw new Error('Conversation updates must validate');
+    return updateConversation(filter, update, options);
+  });
+  stub(Conversation, 'updateOne', updateConversation);
+  stub(Conversation, 'findOneAndDelete', async (filter) => {
+    const row = [...conversations.values()].find((item) => matches(item, filter));
+    if (!row) return null; conversations.delete(row.id); return copy(row);
+  });
   t.after(() => { restores.reverse().forEach((restore) => restore()); mongoose.connection.readyState = originalState; });
-  return { users, sessions, agents };
+  return { users, sessions, agents, conversations };
 }

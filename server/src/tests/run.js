@@ -10,3 +10,4 @@ process.env.CLIENT_URL = 'http://localhost:5174';
 await import('./agents.test.js');
 await import('./auth.test.js');
 await import('./chat.test.js');
+await import('./conversations.test.js');
