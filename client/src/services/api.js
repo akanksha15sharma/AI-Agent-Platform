@@ -1,3 +1,4 @@
+import { readApiResponse } from './apiResponse';
 import { mutationFeedback, showToast } from '../components/feedback/toastLogic';
 import { env } from '../config/env';
 
@@ -26,10 +27,13 @@ export async function request(path, { method = 'GET', body, signal } = {}) {
     throw new ApiError('Cannot reach the server.', 0);
   }
 
-  const data = await response.json().catch((error) => {
+  let data;
+  try { data = await readApiResponse(response); }
+  catch (error) {
     if (error.name === 'AbortError') throw error;
-    return null;
-  });
+    if (mutationFeedback(path, method)) showToast(error.message, 'error');
+    throw new ApiError(error.message, 502);
+  }
 
   if (method === 'POST' && ((path === '/agents' && response.ok) || (/^\/conversations\/[^/]+\/messages$/.test(path) && !response.ok))) {
     window.dispatchEvent(new Event('notifications:changed'));

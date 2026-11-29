@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { httpRequest } from './httpHarness.js';
+import { mockDatabase, credentials } from './helpers.js';
+
+const origin = 'http://localhost:5174';
+const jsonHeaders = { origin, 'content-type': 'application/json' };
+test('real Express middleware rejects malformed/oversized JSON and untrusted writes', async () => {
+  const malformed = await httpRequest('/api/auth/login', { method: 'POST', headers: jsonHeaders, body: '{broken' });
+  assert.equal(malformed.status, 400); assert.equal(malformed.body.message, 'Invalid request data.');
+  const oversized = await httpRequest('/api/auth/login', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ value: 'a'.repeat(1024 * 1024) }) });
+  assert.equal(oversized.status, 413);
+  const untrusted = await httpRequest('/api/auth/login', { method: 'POST', headers: { ...jsonHeaders, origin: 'https://untrusted.example' }, body: {} });
+  assert.equal(untrusted.status, 403);
+  const missing = await httpRequest('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: {} });
+  assert.equal(missing.status, 403);
+});
+test('real Express middleware applies CORS, security headers and safe not-found errors', async () => {
+  const preflight = await httpRequest('/api/agents', { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST' } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers['access-control-allow-origin'], origin);
+  assert.equal(preflight.headers['access-control-allow-credentials'], 'true');
+  const missing = await httpRequest('/api/does-not-exist', { headers: { origin } });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers['x-content-type-options'], 'nosniff');
+  assert.equal(missing.headers['x-powered-by'], undefined);
+  assert.ok(missing.headers['content-security-policy']);
+});
+test('real HTTP stack supports cookies, protected CRUD, logout and duplicate query rejection', async (t) => {
+  mockDatabase(t);
+  const register = await httpRequest('/api/auth/register', { method: 'POST', headers: jsonHeaders, body: credentials });
+  assert.equal(register.status, 201);
+  const cookieHeader = register.headers['set-cookie'][0];
+  assert.match(cookieHeader, /HttpOnly/); assert.match(cookieHeader, /SameSite=Strict/);
+  const cookie = cookieHeader.split(';')[0];
+  const headers = { ...jsonHeaders, cookie };
+  assert.equal((await httpRequest('/api/auth/me', { headers })).body.user.email, credentials.email);
+  assert.equal((await httpRequest('/api/agents', { headers })).status, 200);
+  assert.equal((await httpRequest('/api/search?q=ab&q=cd', { headers })).status, 400);
+  assert.equal((await httpRequest('/api/conversations?page=1&page=2', { headers })).status, 400);
+  assert.equal((await httpRequest('/api/auth/logout', { method: 'POST', headers })).status, 204);
+  assert.equal((await httpRequest('/api/agents', { headers })).status, 401);
+});
+
+test('HTTP feature journey creates, executes, resumes, renames and deletes owned resources', async (t) => {
+  const { randomUUID } = await import('node:crypto');
+  const { agentInput } = await import('./helpers.js');
+  mockDatabase(t);
+  const originalFetch = globalThis.fetch;
+  let providerCalls = 0;
+  globalThis.fetch = async (_url, init) => {
+    providerCalls++;
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.systemInstruction.parts[0].text, agentInput.instructions);
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'A complete reply' }] }, finishReason: 'STOP' }] }), { headers: { 'content-type': 'application/json' } });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  async function register(email) {
+    const response = await httpRequest('/api/auth/register', { method: 'POST', headers: jsonHeaders, body: { ...credentials, email } });
+    assert.equal(response.status, 201);
+    return response.headers['set-cookie'][0].split(';')[0];
+  }
+  const cookie = await register('journey@example.test'), otherCookie = await register('other@example.test');
+  const call = (path, method = 'GET', body, session = cookie) => httpRequest('/api' + path, { method, headers: { ...jsonHeaders, cookie: session }, body });
+  const created = await call('/agents', 'POST', agentInput); assert.equal(created.status, 201);
+  const a = created.body.id;
+  assert.equal((await call('/agents')).body.length, 1);
+  assert.equal((await call(`/agents/${a}`, 'PUT', { ...agentInput, name: 'Updated' })).body.name, 'Updated');
+  assert.equal((await call(`/agents/${a}`, 'GET', undefined, otherCookie)).status, 404);
+  assert.equal((await call(`/agents/${a}`, 'DELETE', undefined, otherCookie)).status, 404);
+  const conversation = await call('/conversations', 'POST', { agentId: a, title: 'Journey' }); assert.equal(conversation.status, 201);
+  const c = conversation.body.id;
+  const message = { content: 'Hello', revision: 0, requestId: randomUUID() };
+  assert.equal((await call(`/conversations/${c}/messages`, 'POST', message)).body.conversation.messages.length, 2);
+  assert.equal((await call(`/conversations/${c}/messages`, 'POST', message)).body.replayed, true);
+  assert.equal(providerCalls, 1);
+  assert.equal((await call(`/conversations/${c}`, 'PATCH', { title: 'Renamed' })).body.title, 'Renamed');
+  assert.equal((await call(`/conversations/${c}`)).body.conversation.messages.length, 2);
+  assert.equal((await call('/conversations')).body.items.length, 1);
+  assert.equal((await call(`/conversations/${c}`, 'GET', undefined, otherCookie)).status, 404);
+  const step = randomUUID();
+  const wf = await call('/workflows', 'POST', { name: 'Journey', steps: [{ id: step, agentId: a }], connections: [] }); assert.equal(wf.status, 201);
+  const w = wf.body.id;
+  const run = await call(`/workflows/${w}/execute`, 'POST', { input: 'Start', revision: 0 });
+  assert.equal(run.status, 200);
+  const events = run.body.trim().split('\n').map(JSON.parse);
+  assert.equal(events[0].type, 'start'); assert.equal(events.at(-1).type, 'completed');
+  assert.equal(providerCalls, 2);
+  assert.equal((await call(`/workflows/${w}/execute`, 'POST', { input: 'Start', revision: 0 }, otherCookie)).status, 404);
+  const notes = (await call('/notifications')).body;
+  assert.equal(notes.unreadCount, 2);
+  assert.equal((await call(`/notifications/${notes.items[0].id}/read`, 'PATCH')).status, 200);
+  assert.equal((await call('/notifications/read-all', 'PATCH')).body.unreadCount, 0);
+  assert.equal((await call(`/notifications/${notes.items[0].id}`, 'DELETE')).status, 200);
+  assert.equal((await call(`/workflows/${w}`, 'DELETE')).status, 204);
+  assert.equal((await call(`/agents/${a}`, 'DELETE')).status, 204);
+  const transcript = (await call(`/conversations/${c}`)).body;
+  assert.equal(transcript.agent, null); assert.equal(transcript.conversation.messages.length, 2);
+  assert.equal((await call(`/conversations/${c}/messages`, 'POST', { ...message, revision: 1, requestId: randomUUID() })).status, 404);
+  assert.equal((await call(`/conversations/${c}`, 'DELETE')).status, 204);
+  assert.equal((await call('/auth/logout', 'POST')).status, 204);
+  assert.equal((await call('/agents')).status, 401);
+});

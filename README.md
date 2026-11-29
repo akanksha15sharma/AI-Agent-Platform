@@ -932,3 +932,125 @@ verify list response compatibility and compound index definitions, alongside
 existing CRUD, ownership, auth, chat, workflow, analytics, and notification tests.
 Browser execution remains blocked by Chrome `EPERM` process/socket restrictions;
 SSR render checks do not establish interactive behavior or real-world speed.
+
+### Application audit — 2026-11-29
+
+**Result:** source review and automated regression checks completed with fixes.
+This is not a completed live browser-to-Atlas-to-Gemini certification. Browser,
+external-service, and dependency-audit blockers are recorded below rather than
+counted as passing tests. No environment credentials were printed or changed.
+
+#### Fixes and cleanup
+
+- `services/apiResponse.js` and `services/api.js`: a successful response containing
+  HTML, malformed JSON, `null`, or a primitive previously reached pages as unusable
+  data, sometimes after a success toast. Such responses now produce a safe,
+  actionable API error. Valid object/array responses, empty 204 deletes, aborted
+  requests, and non-JSON proxy failures retain their appropriate behavior.
+- `features/conversations/conversationState.js` and `ConversationPage.jsx`: a
+  delayed rename response could replace newer messages with its older document
+  snapshot; a delayed chat response could likewise undo a newer title. Renames
+  now merge only title metadata. Chat responses preserve the newest message
+  revision and title timestamp, and callbacks cannot replace another conversation.
+  These are frontend reconciliation fixes; database history was not migrated.
+- `NotificationPanel.jsx`: replaced the remaining fixed light-theme list divider
+  with the shared theme-aware border token.
+- Removed the unreferenced `PlaceholderPage.jsx` and unused stateless
+  `validateChat` validator. Kept the shared chat limits used by persisted context
+  construction and Gemini. Replaced the legacy validator test with coverage that
+  the current chat request allowlist ignores client-supplied history, system roles,
+  and ownership fields.
+
+#### Coverage and final verification
+
+| Area | Automated evidence / source review | Limit |
+| --- | --- | --- |
+| Authentication | Registration validation, bcrypt, JWT tampering/expiry/algorithm rejection, HTTP-only SameSite cookies, session restore/revocation, logout replay, origin checks, rate limiting | Actual browser cookie behavior over production HTTPS not tested |
+| Dashboard | Owner-scoped pipelines, zero totals, bounded activity, UTC/date boundaries, errors and period validation | No live Atlas aggregation or timing measurement |
+| Agents | Owned create/list/read/update/delete, validation, legacy ownerless isolation, lean response compatibility, index definitions; real Express CRUD journey | Real database indexes/persistence not verified |
+| AI chat | Saved system prompt, role/context construction, provider error/quota/timeout/cancellation handling, atomic exchanges, replay protection, leases and transcript limits | Provider responses mocked in passing tests |
+| Conversation history | Create/list/resume/rename/delete, pagination, deleted-agent read-only history, concurrent lease/revision protection, rename/chat response ordering | React event-to-API integration not browser-verified |
+| Workflows | Save/edit/delete, graph validation, ownership, revisions, exact sequential output handoff, progress parsing, quota errors, cancellation, deletion and session revocation during runs | Real provider streams and browser progress/cancel interactions not verified |
+| Templates | Catalog/category/search consistency, safe draft prefills, unknown IDs, customized creation through owned API | Preview/form interactions not browser-verified |
+| Global search | Categories, literals, every-word matching, result bounds, ownership, debounce, keyboard indices, stale-request protection and errors | Actual focus/navigation interactions not verified |
+| Notifications | Generation, idempotency, isolation, unread counts, read-one/read-all/delete, pagination, persistence failures and polling cleanup | Live bell updates not browser-verified |
+| Settings | Reviewed real profile display and theme controls; theme storage/system/error fallbacks and palette contrast tested | Settings intentionally provides appearance preferences and read-only account details; no profile/password editor |
+| Accessibility/responsiveness | Shared semantic controls, associated labels/errors, dialog naming, disabled/busy states, skeleton status, recovery actions, theme contrast; reviewed responsive shell, reduced motion, keyboard handling | No screen-reader, zoom, visual layout, touch, focus-trap or WCAG conformance certification |
+
+Passing checks:
+
+- `npm test --prefix client`: **32/32**.
+- `npm run test:render --prefix client`: **10/10** actual-component SSR markup checks.
+- `npm test --prefix server`: **71/71**.
+- `npm run build`: production frontend build passed. The Express backend is plain
+  JavaScript and has no separate compilation/build script.
+- `npm run test:splitting --prefix client`: all **12** page modules remain outside
+  the initial static bundle graph.
+- `git diff --check`: passed.
+
+`server/src/tests/httpHarness.js` exercises the actual Express app using Node
+IncomingMessage/ServerResponse and in-memory streams, without listening on a
+network socket. Four new HTTP tests cover JSON parsing/size limits, CORS preflight,
+security headers, missing/untrusted Origin, duplicate query parameters, cookies,
+session revocation, and an integrated owned-resource journey. That journey creates
+an agent, edits it, rejects another user's access, sends/replays a saved chat,
+renames/resumes history, executes a workflow, reads/deletes notifications, removes
+resources, verifies deleted-agent transcripts, and logs out. Database operations
+and outbound Gemini calls are test doubles; it is not a real MongoDB integration
+or TCP/proxy/browser test. Deliberate negative-path server-error log lines in the
+suite are expected assertions, not evidence of failed positive-path tests.
+
+The browser fixture runner now includes registration, agent editing, and unknown
+routes alongside the existing pages: **37 planned scenarios**, covering light
+and dark layouts, 320/390/768/1280 widths, empty/loading/error states, modal focus,
+and toast dismissal. Fixture fetches are synthetic and do not constitute a live
+CRUD journey. It stops on the first unavailable-browser failure; the remaining
+scenarios must not be interpreted as passing.
+
+#### Security review and unverified functionality
+
+Source review confirmed owner filters on protected resources, allowlisted input,
+server-side Gemini credentials, bcrypt password hashes, fixed JWT algorithm and
+audience/issuer, server session revocation, production secure cookie configuration,
+trusted-Origin write protection, response security headers, no-store protected
+APIs, and text rendering of user/model output. No `dangerouslySetInnerHTML` or
+eval-based rendering was found. Only theme preference is stored in localStorage;
+authentication stays in HTTP-only cookies. This is a source review and regression
+suite, not a penetration test or proof of absence of vulnerabilities.
+
+The following checks did not complete successfully:
+
+- `npm run test:browser --prefix client`: Chrome launch failed with `EPERM` on
+  process/socket operations. No interactive page scenario or screenshot passed.
+- A connection attempt using the configured MongoDB URI, with automatic index and
+  collection creation disabled, failed in the network/DNS/access category. No
+  application data was written; the raw URI and driver error were withheld. This
+  failure cannot distinguish sandbox networking from Atlas access-list issues.
+- A configured Gemini call with a synthetic audit prompt failed with safe status
+  **502** (cannot reach provider). Real model availability, quota, billing, and
+  successful generation remain unverified.
+- Production dependency audits for both client and server failed because
+  `registry.npmjs.org` could not resolve (`EAI_AGAIN`). No vulnerability verdict
+  can be given, and no dependency versions were changed based on unavailable data.
+
+Known deployment limits retained: authentication/chat limits are per process,
+SameSite=Strict cookies require a compatible frontend/API site arrangement,
+unbounded agent/workflow lists and owner-scoped substring searches need future
+scale testing, and MongoDB indexes must be confirmed in Atlas. No deployment or
+existing repository history was changed.
+
+To close the remaining verification gap in an unrestricted environment, rerun
+all commands above plus `npm run test:browser --prefix client` and `npm audit
+--omit=dev` in each package. Use a dedicated test account to exercise the actual
+frontend on 5174 with the API and Atlas: registration/login/logout, agent CRUD,
+template customization, two-turn chat followed by reload/rename/delete, connected
+workflow execution and cancellation, search navigation, notification read/delete,
+and persisted theme selection. Check a second account cannot access the first
+account's resource URLs. Check both themes and mobile/tablet/desktop widths,
+keyboard-only operation, screen-reader announcements, and production HTTPS cookies.
+
+Repository delivery is also blocked in this session: `git add` cannot create
+`.git/index.lock` because `.git` is read-only, so the audit changes have not been
+committed. The requested push was attempted with the existing SSH override and
+failed because `github.com` could not resolve. Changes remain in the working tree;
+no alternate repository, force push, or history rewrite was used.

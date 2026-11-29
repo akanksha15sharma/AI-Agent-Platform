@@ -45,7 +45,7 @@ export default function NotificationPanel({ close, onCount }) {
     {state.error && <div role="alert" className="space-y-3 px-4 py-3"><p className="text-sm text-danger">{state.error}</p><Button size="sm" variant="secondary" onClick={refresh}>Try again</Button></div>}
     {error && <p role="alert" className="px-4 text-sm text-danger">{error}</p>}
     {state.data?.items.length === 0 && <div className="px-4 py-8 text-center"><p className="text-sm font-medium">No notifications on this page</p><p className="mt-1 text-xs text-muted">Agent creations and execution updates will appear here.</p></div>}
-    <ol className="max-h-[55vh] divide-y divide-slate-100 overflow-y-auto">{state.data?.items.map((item) => {
+    <ol className="max-h-[55vh] divide-y divide-line overflow-y-auto">{state.data?.items.map((item) => {
       const Icon = icons[item.type] || CircleAlert;
       return <li key={item.id} className={`space-y-2 px-4 py-3 ${item.readAt ? '' : 'bg-brand-50/60'}`}>
         <div className="flex items-start gap-3"><Icon className={`mt-0.5 h-4 w-4 shrink-0 ${item.type === 'execution_failed' ? 'text-danger' : 'text-accent'}`} aria-hidden="true" /><div className="min-w-0 flex-1"><button type="button" disabled={Boolean(busy)} onClick={() => act('open', item)} className="text-left text-sm font-semibold hover:text-accent hover:underline">{item.title}</button><p className="mt-1 break-words text-xs leading-relaxed text-muted">{item.message}</p><time dateTime={item.createdAt} className="mt-1 block text-xs text-subtle">{new Date(item.createdAt).toLocaleString()}</time></div>{!item.readAt && <span className="mt-1 h-2 w-2 rounded-full bg-accent" aria-label="Unread" />}</div>
