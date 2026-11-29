@@ -974,7 +974,7 @@ counted as passing tests. No environment credentials were printed or changed.
 | Templates | Catalog/category/search consistency, safe draft prefills, unknown IDs, customized creation through owned API | Preview/form interactions not browser-verified |
 | Global search | Categories, literals, every-word matching, result bounds, ownership, debounce, keyboard indices, stale-request protection and errors | Actual focus/navigation interactions not verified |
 | Notifications | Generation, idempotency, isolation, unread counts, read-one/read-all/delete, pagination, persistence failures and polling cleanup | Live bell updates not browser-verified |
-| Settings | Reviewed real profile display and theme controls; theme storage/system/error fallbacks and palette contrast tested | Settings intentionally provides appearance preferences and read-only account details; no profile/password editor |
+| Settings | Reviewed real profile display and theme controls; theme storage/system/error fallbacks and palette contrast tested | At audit time only appearance and read-only account details existed; see the later Change Password section for the credential editor |
 | Accessibility/responsiveness | Shared semantic controls, associated labels/errors, dialog naming, disabled/busy states, skeleton status, recovery actions, theme contrast; reviewed responsive shell, reduced motion, keyboard handling | No screen-reader, zoom, visual layout, touch, focus-trap or WCAG conformance certification |
 
 Passing checks:
@@ -1436,3 +1436,120 @@ build, and 14-page route splitting passed**. Interactive browser checks did not
 run because Chrome failed to launch with EPERM. Email transport and MongoDB in
 these tests are test doubles; inbox delivery and real Atlas persistence remain
 unverified until private provider configuration and network access are available.
+
+### Change password in Settings
+
+Settings now includes a password-change card with **Current password**, **New
+password**, and **Confirm password**. Each uses the existing accessible
+`PasswordField` with its own labelled eye/eye-off control, correct password-manager
+autocomplete, and disabled state while saving. The form shows validation/server
+errors inline and a busy submit state. Success clears the password fields and
+cached identity, replaces the route with `/login`, and displays a confirmation
+there. All previous sessions, including the current one, must sign in again.
+
+No additional environment variables, email provider, or packages are required.
+The feature uses the existing authenticated cookie, trusted-Origin policy,
+MongoDB connection, bcrypt and credential versioning. No passwords are placed in
+URL/history state, localStorage, logs, API responses or toast payloads.
+
+Changed files:
+
+| Files | Responsibility |
+| --- | --- |
+| `client/src/features/settings/ChangePasswordForm.jsx` | Controlled form, pending/error handling, clearing sensitive state and sign-in navigation |
+| `client/src/features/settings/passwordChangeLogic.js` | Reuses recovery password rules; validates current input, confirmation and different new password |
+| `client/src/pages/SettingsPage.jsx` | Adds the card alongside appearance and account details |
+| `client/src/pages/AuthPage.jsx` | Sign-in success or expired-session message after password change |
+| `server/src/routes/auth.routes.js` | Authenticated password-change endpoint, current-password verification and atomic update |
+| `server/src/services/auth.js` | Shared best-effort old-session cleanup, also used by password recovery |
+| Client/server change-password tests, render/browser fixtures and DB test helpers | Validation, hashing, races, ownership, session revocation and UI coverage |
+
+`POST /api/auth/change-password` accepts only the credential values it needs:
+
+```json
+{
+  "currentPassword": "the-current-password",
+  "newPassword": "a-different-new-password",
+  "confirmPassword": "a-different-new-password"
+}
+```
+
+The target user ID always comes from the authenticated session; supplied user IDs,
+email or credential-version fields cannot target another account. The endpoint
+requires an active session and a trusted write Origin and allows 5 attempts per
+IP per 15 minutes with Retry-After feedback. The limiter uses the existing
+per-process store; multi-instance deployments still need a shared limiter.
+
+The current password must be a valid 1–72 UTF-8 byte string without nulls; allowing
+the existing login minimum supports older accounts with shorter passwords. New
+passwords must contain at least 12 characters, be at most 72 UTF-8 bytes, contain
+no nulls, differ from the current password and match confirmation. Passwords are
+not trimmed. Both frontend and backend validate; browser checks are UX, not the
+security boundary.
+
+The backend loads the authenticated account with its normally hidden password
+hash and checks `bcrypt.compare(currentPassword, storedHash)`. A wrong password
+returns 400 without ending the valid session. The new password is hashed with
+bcrypt cost 12. A single `findOneAndUpdate` matches the account ID **and the hash
+that was verified**, then replaces the hash, increments `authVersion` and removes
+any pending password-reset token fields. This compare-and-set prevents a slower
+request from overwriting a password changed concurrently through Settings or
+email recovery. A lost race returns 409 and requires sign-in again.
+
+Incrementing the credential version atomically with the password change makes
+all old JWT/session versions fail subsequent authentication, even if deleting
+session records fails. Cleanup removes only older/missing versions, preserving
+fresh valid logins created after the update. The current HTTP-only cookie is
+cleared with the existing matching cookie attributes. Existing reset recovery
+uses the same cleanup helper without changing its behavior. Already authorized
+in-flight operations may finish; workflow sessions are checked before each later
+step as in the existing recovery implementation.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Settings as React Settings
+    participant API as Express auth API
+    participant DB as MongoDB
+    User->>Settings: Current, new and confirm passwords
+    Settings->>Settings: Validate confirmation and password policy
+    Settings->>API: POST /auth/change-password with cookie
+    API->>API: Origin, session and rate-limit checks
+    API->>DB: Load authenticated user's hidden password hash
+    API->>API: bcrypt.compare current password
+    alt Wrong current password or invalid input
+      API-->>Settings: Safe validation error; account unchanged
+    else Current password verified
+      API->>API: Hash new password with bcrypt cost 12
+      API->>DB: Atomic ID + verified-hash compare-and-set
+      Note over API,DB: Write hash, increment credential version, remove reset links
+      alt Concurrent password update already won
+        API-->>Settings: 409; require sign-in
+      else Update succeeded
+        API->>DB: Best-effort delete older sessions
+        API-->>Settings: Clear cookie and return success
+        Settings->>Settings: Clear passwords and cached user
+        Settings-->>User: Login page with success message
+        User->>API: Sign in with new password
+        API-->>User: New current-version JWT/session
+      end
+    end
+```
+
+Checks passed: **35 client tests, 17 SSR render checks, 92 server tests**, isolated
+production authentication checks, the production bundle build, the 14-page
+route-splitting check and `git diff --check`. Backend tests verify correct and
+wrong current passwords, UTF-8 limits, missing/mismatched confirmation, rejection
+of password reuse, cross-user isolation, bcrypt hashing, reset-link invalidation,
+concurrent changes, cleanup/write failure behavior, throttling and a real Express
+JSON/cookie journey. These tests use mocked database operations.
+
+Browser fixtures now exercise all three visibility toggles, busy controls,
+incorrect-password feedback and successful sign-out/confirmation. Execution is
+blocked by Chrome EPERM, so these interactive checks and real Atlas writes remain
+unverified here. No real passwords or email messages were used in tests.
+
+Change Password delivery status: commit failed because `.git/index.lock` cannot
+be created on the read-only `.git` filesystem. Push failed because `github.com`
+could not resolve. The implementation remains uncommitted in the working tree;
+no repository history was changed.

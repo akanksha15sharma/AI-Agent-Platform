@@ -23,3 +23,4 @@ await import('./notifications.test.js');
 await import('./http.test.js');
 await import('./deployment.test.js');
 await import('./passwordRecovery.test.js');
+await import('./changePassword.test.js');

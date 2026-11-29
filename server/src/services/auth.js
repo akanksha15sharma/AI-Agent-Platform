@@ -33,3 +33,9 @@ export async function startSession(user, res) {
 export function clearSessionCookie(res) {
   res.clearCookie(COOKIE_NAME, cookieOptions);
 }
+
+// The User credential version has already changed atomically before this cleanup.
+export async function revokeOlderSessions(user) {
+  await Session.deleteMany({ user: user._id, $or: [{ authVersion: { $lt: user.authVersion } }, { authVersion: { $exists: false } }] })
+    .catch(() => { console.error('Old session cleanup failed; sessions remain revoked by credential version.'); });
+}

@@ -53,7 +53,7 @@ export function mockDatabase(t) {
     return user;
   });
   const userCopy = (row) => row ? new User(row.toObject()) : null;
-  stub(User, 'findOne', (filter) => ({ select: async () => userCopy([...users.values()].find((user) => user.email === filter.email)) }));
+  stub(User, 'findOne', (filter) => ({ select: async () => userCopy([...users.values()].find((user) => recoveryMatches(user, filter))) }));
   stub(User, 'findById', async (id) => userCopy(users.get(String(id))));
   function recoveryMatches(row, filter) {
     return Object.entries(filter).every(([key, value]) => {

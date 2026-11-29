@@ -47,6 +47,11 @@ window.fetch = async (url, options = {}) => {
   const path = new URL(String(url), 'http://localhost:5001').pathname.replace(/^\/api/, '');
   const body = options.body ? JSON.parse(options.body) : {};
   if (path === '/auth/me') return json(['/login', '/register'].includes(page) ? { message: 'Sign in' } : { user }, ['/login', '/register'].includes(page) ? 401 : 200);
+  if (path === '/auth/change-password') {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (body.currentPassword !== 'synthetic-current-password') return json({ message: 'Current password is incorrect.' }, 400);
+    return json({ message: 'Password updated. Sign in with your new password.' });
+  }
   if (path === '/auth/forgot-password') return json({ message: 'If an account exists for that email, password recovery instructions will be sent. Check your inbox and spam folder.' });
   if (path === '/auth/reset-password') return json({ message: 'Password updated. Sign in with your new password.' });
   if (path === '/health') return json({ database: 'connected', status: 'ok' });
@@ -65,7 +70,7 @@ window.fetch = async (url, options = {}) => {
   if (path === '/dashboard') return json({ generatedAt: '2026-11-28T10:00:00Z', stats: { totalAgents: 3, activeAgents: 2, totalConversations: 1, totalMessages: 2, userMessages: 1, assistantMessages: 1 }, recentAgents: agents, recentActivity: [{ id: 'e1', type: 'reply', agent: agents[0].name, subject: 'Launch notes', message: 'saved an AI reply', occurredAt: '2026-11-28T10:00:00Z', href: `/conversations/${cId}` }], usage: Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(i + 15).padStart(2, '0')}`, userMessages: i % 3, assistantMessages: i % 3, totalMessages: (i % 3) * 2, conversations: i % 5 === 0 ? 1 : 0 })) });
   return json({ message: 'Unknown test request' }, 404);
 };
-function LocationProbe() { const location = useLocation(); return <span hidden data-current-hash={location.hash} />; }
+function LocationProbe() { const location = useLocation(); return <span hidden data-current-path={location.pathname} data-current-hash={location.hash} />; }
 function Controls() {
   const [open, setOpen] = useState(false);
   return <div className="space-y-5"><h1>Component checks</h1><Button to="/agents" disabled data-testid="disabled-link">Disabled navigation</Button><Button onClick={() => setOpen(true)}>Open confirmation</Button><Button onClick={() => showToast('Preferences saved')}>Show toast</Button><FormField label="Test field" error="Explain the error"><input /></FormField><ConfirmDialog open={open} title="Test confirmation" description="No data is changed." onClose={() => setOpen(false)} onConfirm={() => setOpen(false)} /></div>;
@@ -146,6 +151,28 @@ async function verify() {
     check('toast dismisses', !document.querySelector('button[aria-label="Dismiss message"]'));
     const invalid = document.querySelector('[aria-invalid="true"]');
     check('field error connected', invalid && document.getElementById(invalid.getAttribute('aria-describedby'))?.textContent === 'Explain the error');
+  }
+  if (page === '/settings') {
+    for (const label of ['current password', 'new password', 'confirm password']) {
+      const show = document.querySelector(`button[aria-label="Show ${label}"]`);
+      const input = document.getElementById(show.getAttribute('aria-controls'));
+      show.click(); await wait();
+      check(`${label} can be revealed`, input.type === 'text');
+      document.querySelector(`button[aria-label="Hide ${label}"]`).click(); await wait();
+      check(`${label} can be masked`, input.type === 'password');
+    }
+    fill(document.querySelector('input[name="currentPassword"]'), 'incorrect-current-password');
+    fill(document.querySelector('input[name="newPassword"]'), 'synthetic-new-password');
+    fill(document.querySelector('input[name="confirmPassword"]'), 'synthetic-new-password'); await wait();
+    const form = document.querySelector('input[name="currentPassword"]').form;
+    form.requestSubmit(); await wait(20);
+    check('password change has busy and disabled state', form.getAttribute('aria-busy') === 'true' && form.querySelector('button[type="submit"]').disabled);
+    await wait(180);
+    check('incorrect current password shows error and preserves settings', document.querySelector('[role="alert"]')?.textContent.includes('Current password is incorrect') && document.querySelector('[data-current-path]').getAttribute('data-current-path') === '/settings');
+    fill(document.querySelector('input[name="currentPassword"]'), 'synthetic-current-password'); await wait();
+    form.requestSubmit(); await wait(180);
+    check('successful password change returns to sign-in with confirmation', document.querySelector('[data-current-path]').getAttribute('data-current-path') === '/login' && document.querySelector('[role="status"]')?.textContent.includes('Password updated'));
+    check('sign-in password is cleared after changing credentials', document.querySelector('input[name="password"]')?.value === '');
   }
   const output = document.createElement('pre'); output.id = 'ui-test-results'; output.hidden = true; output.textContent = JSON.stringify(checks); document.body.append(output);
 }

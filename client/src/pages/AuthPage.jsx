@@ -31,6 +31,8 @@ export default function AuthPage({ register = false }) {
   return <main className="flex min-h-screen items-center justify-center bg-surface-muted px-4 py-12"><div className="fixed right-4 top-4"><ThemeToggle /></div><Card className="w-full max-w-md p-6 sm:p-8">
     <p className="mb-2 text-sm font-medium text-accent">AI Agent Platform</p>
     <h1 className="mb-6 text-2xl font-semibold">{register ? 'Create your account' : 'Sign in'}</h1>
+    {!register && location.state?.passwordChanged && <p role="status" className="mb-4 rounded-xl bg-success-soft p-4 text-sm text-success">Password updated. Your previous sessions have ended. Sign in with your new password.</p>}
+    {!register && location.state?.passwordChangeExpired && <p role="alert" className="mb-4 text-sm text-danger">Your session has ended. Sign in again before changing your password.</p>}
     {sessionError && <div role="alert" className="mb-4 text-danger"><p>{sessionError}</p><Button variant="ghost" onClick={restore}>Retry session check</Button></div>}
     <form onSubmit={submit} aria-busy={pending} className="space-y-5">
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}

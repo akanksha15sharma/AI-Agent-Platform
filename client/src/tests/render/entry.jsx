@@ -1,3 +1,4 @@
+import ChangePasswordForm from '../../features/settings/ChangePasswordForm';
 import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
 import ResetPasswordPage from '../../pages/ResetPasswordPage';
 import PasswordField from '../../components/ui/PasswordField';
@@ -47,5 +48,8 @@ export function renderChecks() {
   check('reset form renders labelled new and confirm fields without exposing the reset token', reset.includes('New password') && reset.includes('Confirm password') && reset.includes('name="confirmPassword"') && !reset.includes('a'.repeat(64)));
   const missingReset = html(<ResetPasswordPage />);
   check('missing reset token offers recovery action instead of accepting a password', missingReset.includes('missing or invalid') && missingReset.includes('href="/forgot-password"') && !missingReset.includes('<form'));
+  const changePassword = html(<ChangePasswordForm />);
+  check('settings change-password form has three masked labelled fields and visibility actions', (changePassword.match(/type="password"/g) || []).length === 3 && changePassword.includes('Show current password') && changePassword.includes('Show new password') && changePassword.includes('Show confirm password') && changePassword.includes('name="currentPassword"') && changePassword.includes('name="confirmPassword"'));
+  check('settings password form preserves autofill, strong validation and sign-out explanation', changePassword.includes('autoComplete="current-password"') && (changePassword.match(/autoComplete="new-password"/g) || []).length === 2 && changePassword.includes('All previous sessions') && changePassword.includes('Update password') && (changePassword.match(/required=""/g) || []).length === 3);
   return checks;
 }

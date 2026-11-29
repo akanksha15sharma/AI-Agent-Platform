@@ -4,7 +4,7 @@ import bcrypt from 'bcrypt';
 import User, { publicUser } from '../models/User.js';
 import Session from '../models/Session.js';
 import { validateCredentials, validateEmail, validatePassword } from '../validation/auth.js';
-import { startSession, clearSessionCookie } from '../services/auth.js';
+import { startSession, clearSessionCookie, revokeOlderSessions } from '../services/auth.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { databaseReady } from '../middleware/databaseReady.js';
 import { createAuthRateLimit } from '../middleware/authRateLimit.js';
@@ -13,6 +13,7 @@ import { HttpError } from '../utils/HttpError.js';
 const router = Router();
 const limit = createAuthRateLimit();
 const recoveryLimit = createAuthRateLimit({ limit: 5 });
+const changeLimit = createAuthRateLimit({ limit: 5 });
 const resetLimit = createAuthRateLimit({ limit: 10 });
 // A real hash makes missing-user logins perform the same bcrypt work.
 const dummyHash = await bcrypt.hash('unused-login-comparison-value', 12);
@@ -69,7 +70,27 @@ router.post('/reset-password', resetLimit, databaseReady, async (req, res) => {
   }, { new: true, runValidators: true });
   if (!user) throw new HttpError(400, 'This reset link is invalid or has expired. Request a new one.');
   // Version checks already revoke sessions even if deleting old records fails.
-  await Session.deleteMany({ user: user._id, $or: [{ authVersion: { $lt: user.authVersion } }, { authVersion: { $exists: false } }] }).catch(() => { console.error('Old session cleanup failed; sessions remain revoked by credential version.'); });
+  await revokeOlderSessions(user);
+  clearSessionCookie(res);
+  res.json({ message: 'Password updated. Sign in with your new password.' });
+});
+router.post('/change-password', databaseReady, requireAuth, changeLimit, async (req, res) => {
+  const currentPassword = validatePassword(req.body?.currentPassword);
+  const newPassword = validatePassword(req.body?.newPassword, true);
+  if (typeof req.body?.confirmPassword !== 'string' || req.body.confirmPassword !== newPassword) throw new HttpError(400, 'New password and confirmation must match.');
+  // Identity comes from the authenticated session, never a supplied email/user ID.
+  const user = await User.findOne({ _id: req.user._id }).select('+passwordHash');
+  if (!user) { clearSessionCookie(res); throw new HttpError(401, 'Your session has ended. Sign in again.'); }
+  if (!await bcrypt.compare(currentPassword, user.passwordHash)) throw new HttpError(400, 'Current password is incorrect.');
+  if (currentPassword === newPassword) throw new HttpError(400, 'Choose a new password different from your current password.');
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+  // Compare-and-set rejects changes racing another password change or recovery.
+  const updated = await User.findOneAndUpdate({ _id: user._id, passwordHash: user.passwordHash }, {
+    $set: { passwordHash }, $inc: { authVersion: 1 },
+    $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1, passwordResetRequestedAt: 1 },
+  }, { new: true, runValidators: true });
+  if (!updated) { clearSessionCookie(res); throw new HttpError(409, 'Your password changed while this request was running. Sign in again before retrying.'); }
+  await revokeOlderSessions(updated);
   clearSessionCookie(res);
   res.json({ message: 'Password updated. Sign in with your new password.' });
 });
