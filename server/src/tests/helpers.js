@@ -52,8 +52,38 @@ export function mockDatabase(t) {
     users.set(user.id, user);
     return user;
   });
-  stub(User, 'findOne', (filter) => ({ select: async () => [...users.values()].find((user) => user.email === filter.email) }));
-  stub(User, 'findById', async (id) => users.get(String(id)));
+  const userCopy = (row) => row ? new User(row.toObject()) : null;
+  stub(User, 'findOne', (filter) => ({ select: async () => userCopy([...users.values()].find((user) => user.email === filter.email)) }));
+  stub(User, 'findById', async (id) => userCopy(users.get(String(id))));
+  function recoveryMatches(row, filter) {
+    return Object.entries(filter).every(([key, value]) => {
+      if (key === '$or') return value.some((part) => recoveryMatches(row, part));
+      if (value && typeof value === 'object' && !(value instanceof mongoose.Types.ObjectId)) {
+        if ('$exists' in value) return (row[key] !== undefined) === value.$exists;
+        if ('$gt' in value) return row[key] > value.$gt;
+        if ('$lte' in value) return row[key] <= value.$lte;
+        if ('$lt' in value) return row[key] < value.$lt;
+      }
+      return String(row[key]) === String(value);
+    });
+  }
+  async function updateUser(filter, update, options = {}) {
+    const row = [...users.values()].find((item) => recoveryMatches(item, filter));
+    if (!row) return null;
+    for (const [key, value] of Object.entries(update.$set || {})) row.set(key, value);
+    for (const [key, value] of Object.entries(update.$inc || {})) row.set(key, (row[key] || 0) + value);
+    for (const key of Object.keys(update.$unset || {})) row.set(key, undefined);
+    // Apply synchronously before validation awaits, matching atomic token claims.
+    if (options.runValidators) await row.validate();
+    return userCopy(row);
+  }
+  stub(User, 'findOneAndUpdate', updateUser);
+  stub(User, 'updateOne', updateUser);
+  stub(Session, 'deleteMany', async (filter) => {
+    let deletedCount = 0;
+    for (const [id, row] of sessions) if (recoveryMatches(row, filter)) { sessions.delete(id); deletedCount++; }
+    return { deletedCount };
+  });
   stub(Session, 'create', async (values) => { const session = new Session(values); await session.validate(); sessions.set(session.id, session); return session; });
   stub(Session, 'findOne', async (filter) => {
     const session = sessions.get(filter._id);

@@ -1254,3 +1254,185 @@ The commit attempt failed because `.git/index.lock` cannot be written on the
 read-only `.git` filesystem. The push attempt failed on GitHub DNS resolution.
 These deployment changes remain uncommitted in the working tree; release is
 blocked until repository access and both live dependency checks succeed.
+
+### Password recovery and reset
+
+Login now links to `/forgot-password`. Public, lazy-loaded recovery/reset pages
+use the existing cards, forms, buttons, themes and accessible password visibility
+controls. Reset confirmation and server password rules require at least 12
+characters, at most 72 UTF-8 bytes, and no null characters. Passwords are not
+trimmed. Login/register behavior and agent ownership are preserved.
+
+#### Server-side email configuration
+
+Email uses the Resend HTTPS API with native fetch; no SMTP connection or new
+package is required. Configure these only in the backend's ignored local `.env`
+or the Render environment:
+
+```dotenv
+RESEND_API_KEY=your-private-sending-key
+RESET_EMAIL_FROM="AI Agent Platform <security@your-verified-domain.com>"
+PASSWORD_RESET_ORIGIN=https://your-frontend-domain
+```
+
+`PASSWORD_RESET_ORIGIN` is optional and defaults to the first `CLIENT_URL` entry.
+If provided, it must exactly match an allowed frontend origin. Production frontend
+origins require HTTPS. These are documentation placeholders, not usable credentials.
+No real `.env` files or cloud settings were changed. `server/.env.example` and
+`render.yaml` list the new provider variables; set them manually on existing
+Render services because `sync: false` does not prompt again on later syncs.
+Never use a `VITE_` prefix for email credentials.
+
+Create a sending API key in your personal Resend account, verify the sending
+domain and its required DNS records, and select a sender on that domain. Configure
+domain tracking so security links are not rewritten by click tracking. Confirm
+provider recipient/domain restrictions and delivery using a mailbox you control.
+If sender/key configuration is missing, all valid recovery requests receive the
+same temporary-unavailability 503; no account is disclosed. Authentication and
+other features can still run without email configuration.
+
+#### Endpoints and data changes
+
+| Endpoint | Behavior |
+| --- | --- |
+| `POST /api/auth/forgot-password` `{ email }` | Validates/normalizes email, applies IP and shared per-account cooldowns, stores a reset digest if the user exists, and returns the same generic 200 message for existing, missing, and cooling-down accounts |
+| `POST /api/auth/reset-password` `{ token, password }` | Validates token shape and password, atomically matches an unexpired digest, writes a bcrypt hash, consumes token fields and increments credential version; clears the cookie and returns a manual sign-in message |
+
+The User schema adds optional, non-default-selected `passwordResetTokenHash`,
+`passwordResetExpiresAt`, and `passwordResetRequestedAt`, plus `authVersion`
+(default 0). A unique sparse digest index supports token lookups; ensure Atlas
+creates it through the normal deployment/index process. There is deliberately
+**no TTL index on User**, because TTL would delete the account. Expiry is enforced
+by the atomic query, independent of cleanup timing. Successful use unsets reset
+fields; a subsequent eligible recovery request replaces the previous digest.
+Public user responses/serialization exclude recovery fields and credential data.
+Session documents now record `authVersion`, and JWTs carry version `v`.
+
+Changed files are grouped by responsibility:
+
+- `server/src/services/passwordRecovery.js`: random-token creation,
+  SHA-256 digest, fixed recovery text and bounded credential-safe email sending.
+- `server/src/routes/auth.routes.js`: recovery/reset endpoints, independent IP
+  limiters, atomic cooldown and reset update, background email delivery, cleanup.
+- `server/src/validation/auth.js`: shared email/password rules, preserving the
+  login policy while enforcing the stronger rule for new/reset passwords.
+- `server/src/models/User.js`, `Session.js`, `services/auth.js`,
+  `middleware/requireAuth.js`, and `services/workflows.js`: credential versioning
+  and stale-session rejection, including checks before later workflow steps.
+- `server/src/config/env.js`, `server/.env.example`, `render.yaml`: private email
+  settings and trusted reset-link origin configuration.
+- `client/src/pages/AuthPage.jsx`, `ForgotPasswordPage.jsx`, `ResetPasswordPage.jsx`,
+  `auth/passwordRecoveryLogic.js`, `components/ui/PasswordField.jsx`, and router:
+  navigation, forms, validation, token handling, loading/error/success states.
+- Client/server test suites, real Express test helpers, browser fixtures and the
+  route-splitting check cover the new behavior. The split expectation is now 14
+  pages. Existing password-toggle work is retained and reused for new/confirm fields.
+
+#### Complete workflow and interview explanation
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as React frontend
+    participant API as Express auth API
+    participant DB as MongoDB
+    participant Email as Resend
+    User->>UI: Forgot password: submit email
+    UI->>API: POST /auth/forgot-password
+    API->>API: Origin, validation and IP limit checks
+    API->>DB: Atomic email + 60-second cooldown match
+    Note over API,DB: Store SHA-256 digest + 15-minute expiry; raw token stays out of DB
+    API-->>UI: Same generic message for valid account lookups
+    alt Eligible account
+      API->>Email: Send trusted frontend link in background
+      Email-->>User: /reset-password#token=secret
+    end
+    User->>UI: Open link; enter and confirm new password
+    UI->>UI: Read fragment into memory; replace URL without fragment
+    UI->>API: POST /auth/reset-password with token + password
+    API->>API: Reset rate limit; validate; bcrypt hash
+    API->>DB: Atomic unexpired digest match
+    Note over API,DB: Replace password + remove reset token + increment authVersion
+    alt Valid unused token
+      API->>DB: Best-effort delete older session versions
+      API-->>UI: Clear cookie; require manual sign-in
+      UI->>UI: Clear password/token state and cached user
+      User->>API: Sign in with new password
+      API-->>User: New JWT/session with current credential version
+    else Invalid, expired or already consumed
+      API-->>UI: Same invalid-or-expired error
+    end
+```
+
+A cryptographically random 32-byte token supplies 256 bits of entropy; SHA-256 is
+appropriate for this high-entropy lookup secret, while bcrypt with cost 12 remains
+appropriate for human passwords. Only the digest is stored. Single-use is an
+atomic database condition, not a read followed by a separate delete, so concurrent
+reset attempts cannot both change the password. The 15-minute expiry is checked
+inside that same update.
+
+Credential versioning closes the gap between password update and session cleanup:
+a successful reset increments the User version in the same document write. Old
+JWT/session versions immediately fail subsequent authentication even if session
+delete fails or an old-password login was already in flight. Cleanup deletes only
+older/missing versions, preserving newly created valid sessions. Existing accounts
+and pre-feature tokens/sessions without a version are treated as 0, so no bulk
+migration or unrelated logout is required. Already authorized in-flight operations
+can finish; workflow permissions are rechecked before each later step. Reset does
+not automatically log the user in.
+
+Recovery accepts at most 5 requests/IP/15 minutes; reset accepts 10/IP/15 minutes.
+Both reject untrusted write Origins and expose Retry-After on 429. An atomic
+60-second per-account mail cooldown applies across API instances without revealing
+account existence. IP limits retain the existing per-process design; multiple API
+instances need a shared limiter. The 200 response is sent before external mail I/O
+so provider latency/failures are not an account-existence signal; this is not a
+claim of mathematically constant database/network timing.
+
+The raw token is in the email link fragment, not a URL query, and the page removes
+it from the current history entry on mounting. It stays in memory only and is sent
+to the reset endpoint in the HTTPS JSON body. Reloading that page after the
+fragment is scrubbed requires reopening the email link. Merely opening/scanning
+an email link does not consume it; only the validated password submission does.
+Tokens, passwords, API keys and provider response bodies are not logged.
+
+Delivery is bounded best-effort background work in the existing long-running
+Express process. Failed sends emit a fixed, credential-safe operator log and clear
+only the matching undelivered token, leaving newer requests untouched. A process
+restart during sending can lose delivery; this implementation has no durable
+outbox, retry worker or delivery webhook. The generic HTTP confirmation is not
+proof that a message reached the mailbox. Request another link if needed; add a
+durable mail queue before requiring guaranteed delivery at scale.
+
+Verification commands:
+
+```bash
+npm test --prefix client
+npm run test:render --prefix client
+npm test --prefix server
+npm run test:production --prefix server
+npm run build
+npm run test:splitting --prefix client
+npm run test:browser --prefix client -- /login /forgot-password /reset-password
+```
+
+Automated tests cover generic responses, digest-only storage, expiry, replacement,
+replay, concurrent consumption, UTF-8 limits, password hashing, separate rate
+limits, account cooldown, trusted origin, provider failures and safe logs, stale
+sessions, login races, workflow session invalidation, unrelated accounts, and a
+real Express parsing/cookie recovery journey. MongoDB and email provider calls in
+passing tests are mocked; no real emails are sent. SSR checks cover labelled
+recovery fields, missing-token recovery, confirmation inputs and no raw token in
+rendered markup. Browser fixtures cover generic success and reset/history handling,
+but Chrome launch remains blocked by EPERM here. Live Atlas atomic behavior and
+Resend delivery/DNS/inbox behavior must be verified in the configured deployment.
+
+References: [OWASP password recovery guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+and [Resend email API](https://resend.com/docs/api-reference/emails/send-email).
+
+Recovery verification result: **34 client tests, 15 SSR render checks, 84 server
+tests, production authentication checks, production compilation via the normal
+build, and 14-page route splitting passed**. Interactive browser checks did not
+run because Chrome failed to launch with EPERM. Email transport and MongoDB in
+these tests are test doubles; inbox delivery and real Atlas persistence remain
+unverified until private provider configuration and network access are available.

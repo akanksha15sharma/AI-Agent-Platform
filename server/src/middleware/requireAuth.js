@@ -22,7 +22,7 @@ export async function requireAuth(req, res, next) {
     Session.findOne({ _id: sessionId(claims.jti), user: claims.sub, expiresAt: { $gt: new Date() } }),
     User.findById(claims.sub),
   ]);
-  if (!session || !user) {
+  if (!session || !user || (claims.v ?? 0) !== (user.authVersion ?? 0) || (session.authVersion ?? 0) !== (user.authVersion ?? 0)) {
     clearSessionCookie(res);
     return next(new HttpError(401, 'Your session has ended. Please sign in again.'));
   }

@@ -27,3 +27,7 @@ services:
         value: none
       - key: TRUST_PROXY_HOPS
         value: "1"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESET_EMAIL_FROM
+        sync: false

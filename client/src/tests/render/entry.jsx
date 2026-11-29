@@ -1,3 +1,6 @@
+import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
+import ResetPasswordPage from '../../pages/ResetPasswordPage';
+import PasswordField from '../../components/ui/PasswordField';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -33,5 +36,16 @@ export function renderChecks() {
   check('empty state preserves actionable recovery', empty.includes('No agents') && empty.includes('href="/agents/new"'));
   const header = html(<PageHeader title="Agents" description="Your private agents" actions={<Button>Create</Button>} />);
   check('page header has one semantic heading and responsive action layout', (header.match(/<h1/g) || []).length === 1 && header.includes('sm:flex-row'));
+  const password = html(<PasswordField required autoComplete="current-password" value="" onChange={() => {}} />);
+  const passwordId = password.match(/<input[^>]*\sid="([^"]+)"/)?.[1];
+  check('password starts hidden with associated label and non-submit visibility button', Boolean(passwordId) && password.includes(`for="${passwordId}"`) && password.includes('type="password"') && password.includes('aria-label="Show password"') && password.includes(`aria-controls="${passwordId}"`) && password.includes('type="button"') && password.includes('autoComplete="current-password"'));
+  const disabledPassword = html(<PasswordField disabled required minLength={12} autoComplete="new-password" value="" onChange={() => {}} />);
+  check('pending password field disables input and visibility control while preserving registration rules', (disabledPassword.match(/disabled=""/g) || []).length === 2 && disabledPassword.includes('minLength="12"') && disabledPassword.includes('autoComplete="new-password"'));
+  const recovery = html(<ForgotPasswordPage />);
+  check('recovery form has labelled email, required validation, submit and sign-in link', recovery.includes('Send reset link') && recovery.includes('autoComplete="email"') && recovery.includes('type="email"') && recovery.includes('required=""') && recovery.includes('href="/login"'));
+  const reset = renderToStaticMarkup(<MemoryRouter initialEntries={['/reset-password#token=' + 'a'.repeat(64)]}><ResetPasswordPage /></MemoryRouter>);
+  check('reset form renders labelled new and confirm fields without exposing the reset token', reset.includes('New password') && reset.includes('Confirm password') && reset.includes('name="confirmPassword"') && !reset.includes('a'.repeat(64)));
+  const missingReset = html(<ResetPasswordPage />);
+  check('missing reset token offers recovery action instead of accepting a password', missingReset.includes('missing or invalid') && missingReset.includes('href="/forgot-password"') && !missingReset.includes('<form'));
   return checks;
 }

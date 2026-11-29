@@ -1,3 +1,4 @@
+import PasswordField from '../components/ui/PasswordField';
 import ThemeToggle from '../components/ui/ThemeToggle';
 import LoadingState from '../components/ui/LoadingState';
 import { useState } from 'react';
@@ -36,11 +37,12 @@ export default function AuthPage({ register = false }) {
       <fieldset disabled={pending} className="space-y-5">
         {register && <label className="block text-sm font-medium">Name<input required maxLength={100} autoComplete="name" value={values.name} onChange={(event) => setValues({ ...values, name: event.target.value })} className={inputClass} /></label>}
         <label className="block text-sm font-medium">Email<input type="email" required maxLength={254} autoComplete="username" value={values.email} onChange={(event) => setValues({ ...values, email: event.target.value })} className={inputClass} /></label>
-        <label className="block text-sm font-medium">Password<input type="password" required minLength={register ? 12 : 1} autoComplete={register ? 'new-password' : 'current-password'} value={values.password} onChange={(event) => setValues({ ...values, password: event.target.value })} className={inputClass} /></label>
+        <PasswordField required disabled={pending} minLength={register ? 12 : 1} autoComplete={register ? 'new-password' : 'current-password'} value={values.password} onChange={(event) => setValues({ ...values, password: event.target.value })} />
         {register && <p className="text-xs text-muted">Use at least 12 characters and at most 72 UTF-8 bytes.</p>}
       </fieldset>
       <Button type="submit" loading={pending} className="w-full">{pending ? 'Please wait…' : register ? 'Create account' : 'Sign in'}</Button>
     </form>
+    {!register && <p className="mt-4 text-sm"><Link to="/forgot-password" className="font-medium text-accent hover:underline">Forgot password?</Link></p>}
     <p className="mt-5 text-sm text-muted">{register ? 'Already have an account? ' : 'New here? '}<Link to={register ? '/login' : '/register'} state={location.state} className="font-medium text-accent">{register ? 'Sign in' : 'Create an account'}</Link></p>
   </Card></main>;
 }

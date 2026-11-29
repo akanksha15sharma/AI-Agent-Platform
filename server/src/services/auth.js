@@ -21,12 +21,12 @@ export function verifyToken(token) {
 
 export async function startSession(user, res) {
   const jti = randomUUID();
-  const token = jwt.sign({}, env.jwtSecret, {
+  const token = jwt.sign({ v: user.authVersion ?? 0 }, env.jwtSecret, {
     algorithm: 'HS256', subject: user._id.toString(), jwtid: jti,
     issuer: 'ai-agent-platform', audience: 'ai-agent-platform-web', expiresIn: SESSION_SECONDS,
   });
   const claims = verifyToken(token);
-  await Session.create({ _id: sessionId(jti), user: user._id, expiresAt: new Date(claims.exp * 1000) });
+  await Session.create({ _id: sessionId(jti), user: user._id, authVersion: user.authVersion ?? 0, expiresAt: new Date(claims.exp * 1000) });
   res.cookie(COOKIE_NAME, token, { ...cookieOptions, maxAge: SESSION_SECONDS * 1000 });
 }
 

@@ -1,3 +1,4 @@
+import User from '../models/User.js';
 import Agent from '../models/Agent.js';
 import Workflow from '../models/Workflow.js';
 import Session from '../models/Session.js';
@@ -20,13 +21,14 @@ export async function runWorkflow(workflow, input, { owner, sessionId, signal, e
     checkSignal(signal);
     const step = workflow.steps[index];
     // Recheck permissions at every step; deleted agents or revoked sessions stop execution.
-    const [currentWorkflow, agent, session] = await Promise.all([
+    const [currentWorkflow, agent, session, user] = await Promise.all([
       Workflow.findOne({ _id: workflow._id, owner }),
       Agent.findOne({ _id: step.agentId, owner }),
       Session.findOne({ _id: sessionId, user: owner, expiresAt: { $gt: new Date() } }),
+      User.findById(owner),
     ]);
     checkSignal(signal);
-    if (!session) throw new HttpError(401, 'Your session has ended. Sign in before running again.');
+    if (!session || !user || (session.authVersion ?? 0) !== (user.authVersion ?? 0)) throw new HttpError(401, 'Your session has ended. Sign in before running again.');
     if (!currentWorkflow || !agent) throw new HttpError(404, 'The workflow or one of its agents is no longer available.');
     emit({ type: 'step_started', index, stepId: step.id, agentName: agent.name, input: output });
     checkSignal(signal);

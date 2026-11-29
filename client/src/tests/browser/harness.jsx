@@ -1,7 +1,9 @@
+import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
+import ResetPasswordPage from '../../pages/ResetPasswordPage';
 // Browser-only regression fixture. No production code imports this file.
 import React, { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import '../../index.css';
 import { ThemeProvider } from '../../theme/ThemeProvider';
 import { ToastProvider } from '../../components/feedback/ToastProvider';
@@ -45,6 +47,8 @@ window.fetch = async (url, options = {}) => {
   const path = new URL(String(url), 'http://localhost:5001').pathname.replace(/^\/api/, '');
   const body = options.body ? JSON.parse(options.body) : {};
   if (path === '/auth/me') return json(['/login', '/register'].includes(page) ? { message: 'Sign in' } : { user }, ['/login', '/register'].includes(page) ? 401 : 200);
+  if (path === '/auth/forgot-password') return json({ message: 'If an account exists for that email, password recovery instructions will be sent. Check your inbox and spam folder.' });
+  if (path === '/auth/reset-password') return json({ message: 'Password updated. Sign in with your new password.' });
   if (path === '/health') return json({ database: 'connected', status: 'ok' });
   if (params.get('state') === 'error' && !path.startsWith('/notifications')) return json({ message: 'The server is temporarily unavailable.' }, 503);
   if (params.get('state') === 'loading' && !path.startsWith('/notifications')) return new Promise(() => {});
@@ -61,11 +65,12 @@ window.fetch = async (url, options = {}) => {
   if (path === '/dashboard') return json({ generatedAt: '2026-11-28T10:00:00Z', stats: { totalAgents: 3, activeAgents: 2, totalConversations: 1, totalMessages: 2, userMessages: 1, assistantMessages: 1 }, recentAgents: agents, recentActivity: [{ id: 'e1', type: 'reply', agent: agents[0].name, subject: 'Launch notes', message: 'saved an AI reply', occurredAt: '2026-11-28T10:00:00Z', href: `/conversations/${cId}` }], usage: Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(i + 15).padStart(2, '0')}`, userMessages: i % 3, assistantMessages: i % 3, totalMessages: (i % 3) * 2, conversations: i % 5 === 0 ? 1 : 0 })) });
   return json({ message: 'Unknown test request' }, 404);
 };
+function LocationProbe() { const location = useLocation(); return <span hidden data-current-hash={location.hash} />; }
 function Controls() {
   const [open, setOpen] = useState(false);
   return <div className="space-y-5"><h1>Component checks</h1><Button to="/agents" disabled data-testid="disabled-link">Disabled navigation</Button><Button onClick={() => setOpen(true)}>Open confirmation</Button><Button onClick={() => showToast('Preferences saved')}>Show toast</Button><FormField label="Test field" error="Explain the error"><input /></FormField><ConfirmDialog open={open} title="Test confirmation" description="No data is changed." onClose={() => setOpen(false)} onConfirm={() => setOpen(false)} /></div>;
 }
-createRoot(document.getElementById('root')).render(<StrictMode><ThemeProvider><ToastProvider><AuthProvider><MemoryRouter initialEntries={[page]}><Routes><Route path="/login" element={<AuthPage />} /><Route path="/register" element={<AuthPage register />} /><Route element={<ProtectedRoute />}><Route element={<DashboardLayout />}><Route index element={<DashboardPage />} /><Route path="agents" element={<AgentsPage />} /><Route path="agents/new" element={<AgentEditorPage />} /><Route path="agents/:agentId" element={<AgentDetailPage />} /><Route path="agents/:agentId/edit" element={<AgentEditorPage />} /><Route path="explore" element={<TemplateMarketplacePage />} /><Route path="chat-history" element={<ChatHistoryPage />} /><Route path="conversations/:conversationId" element={<ConversationPage />} /><Route path="workflows" element={<WorkflowsPage />} /><Route path="workflows/new" element={<WorkflowEditorPage />} /><Route path="workflows/:workflowId" element={<WorkflowEditorPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="ui-components" element={<Controls />} /><Route path="*" element={<NotFoundPage />} /></Route></Route></Routes></MemoryRouter></AuthProvider></ToastProvider></ThemeProvider></StrictMode>);
+createRoot(document.getElementById('root')).render(<StrictMode><ThemeProvider><ToastProvider><AuthProvider><MemoryRouter initialEntries={[page]}><LocationProbe /><Routes><Route path="/forgot-password" element={<ForgotPasswordPage />} /><Route path="/reset-password" element={<ResetPasswordPage />} /><Route path="/login" element={<AuthPage />} /><Route path="/register" element={<AuthPage register />} /><Route element={<ProtectedRoute />}><Route element={<DashboardLayout />}><Route index element={<DashboardPage />} /><Route path="agents" element={<AgentsPage />} /><Route path="agents/new" element={<AgentEditorPage />} /><Route path="agents/:agentId" element={<AgentDetailPage />} /><Route path="agents/:agentId/edit" element={<AgentEditorPage />} /><Route path="explore" element={<TemplateMarketplacePage />} /><Route path="chat-history" element={<ChatHistoryPage />} /><Route path="conversations/:conversationId" element={<ConversationPage />} /><Route path="workflows" element={<WorkflowsPage />} /><Route path="workflows/new" element={<WorkflowEditorPage />} /><Route path="workflows/:workflowId" element={<WorkflowEditorPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="ui-components" element={<Controls />} /><Route path="*" element={<NotFoundPage />} /></Route></Route></Routes></MemoryRouter></AuthProvider></ToastProvider></ThemeProvider></StrictMode>);
 
 const wait = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 const checks = [];
@@ -73,6 +78,38 @@ const check = (name, passed) => checks.push({ name, passed: Boolean(passed) });
 const visible = (element) => element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
 async function verify() {
   await wait(250);
+  function fill(input, value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  if (page === '/forgot-password') {
+    fill(document.querySelector('input[type="email"]'), 'synthetic@example.test'); await wait();
+    document.querySelector('form').requestSubmit(); await wait();
+    check('recovery displays generic confirmation', document.querySelector('[role="status"]')?.textContent.includes('If an account exists'));
+  }
+  if (page.startsWith('/reset-password#token=')) {
+    check('token scrubbed from router history', document.querySelector('[data-current-hash]')?.getAttribute('data-current-hash') === '');
+    fill(document.querySelector('input[name="password"]'), 'a-new-valid-password');
+    fill(document.querySelector('input[name="confirmPassword"]'), 'a-new-valid-password'); await wait();
+    document.querySelector('form').requestSubmit(); await wait();
+    check('reset success offers manual sign-in and clears password form', document.querySelector('[role="status"]')?.textContent.includes('Password updated') && !document.querySelector('input[name="password"]'));
+  }
+  if (['/login', '/register'].includes(page)) {
+    const input = document.querySelector('input[name="password"]');
+    const show = document.querySelector('button[aria-label="Show password"]');
+    check('password initially masked', input?.type === 'password');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, 'synthetic-toggle-check'); input.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+    let submits = 0;
+    input.form.addEventListener('submit', (event) => { event.preventDefault(); submits++; });
+    show.click(); await wait();
+    check('show password reveals value without submitting', input.type === 'text' && input.value === 'synthetic-toggle-check' && submits === 0);
+    const hide = document.querySelector('button[aria-label="Hide password"]');
+    check('visibility button targets labelled input', hide?.getAttribute('aria-controls') === input.id && input.labels.length === 1);
+    hide.click(); await wait();
+    check('hide password masks unchanged value', input.type === 'password' && input.value === 'synthetic-toggle-check' && submits === 0);
+    check('password autocomplete preserved', input.autocomplete === (page === '/register' ? 'new-password' : 'current-password'));
+  }
   check('theme applied', document.documentElement.dataset.theme === theme);
   check('page rendered', Boolean(document.querySelector('main h1')) || params.get('state') === 'loading' || params.get('state') === 'error' || page.includes('/agents/507'));
   check('no horizontal overflow', document.documentElement.scrollWidth <= window.innerWidth + 1);

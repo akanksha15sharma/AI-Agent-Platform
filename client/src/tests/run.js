@@ -6,3 +6,4 @@ await import('./design.test.js');
 
 await import('./performance.test.js');
 await import('./audit.test.js');
+await import('./passwordRecovery.test.js');
