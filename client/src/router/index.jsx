@@ -1,40 +1,45 @@
 import { createBrowserRouter } from 'react-router-dom';
-import SettingsPage from '../pages/SettingsPage';
+import { lazy, Suspense } from 'react';
 import ProtectedRoute from '../auth/ProtectedRoute';
-import AuthPage from '../pages/AuthPage';
 import DashboardLayout from '../layouts/DashboardLayout';
-import ChatHistoryPage from '../pages/ChatHistoryPage';
-import ConversationPage from '../pages/ConversationPage';
-import WorkflowsPage from '../pages/WorkflowsPage';
-import WorkflowEditorPage from '../pages/WorkflowEditorPage';
-import TemplateMarketplacePage from '../pages/TemplateMarketplacePage';
-import AgentsPage from '../pages/AgentsPage';
-import AgentEditorPage from '../pages/AgentEditorPage';
-import AgentDetailPage from '../pages/AgentDetailPage';
-import DashboardPage from '../pages/DashboardPage';
-import NotFoundPage from '../pages/NotFoundPage';
+import LoadingState from '../components/ui/LoadingState';
+
+// Literal import paths let Vite create independent, cached route chunks.
+const SettingsPage = lazy(() => import('../pages/SettingsPage'));
+const AuthPage = lazy(() => import('../pages/AuthPage'));
+const ChatHistoryPage = lazy(() => import('../pages/ChatHistoryPage'));
+const ConversationPage = lazy(() => import('../pages/ConversationPage'));
+const WorkflowsPage = lazy(() => import('../pages/WorkflowsPage'));
+const WorkflowEditorPage = lazy(() => import('../pages/WorkflowEditorPage'));
+const TemplateMarketplacePage = lazy(() => import('../pages/TemplateMarketplacePage'));
+const AgentsPage = lazy(() => import('../pages/AgentsPage'));
+const AgentEditorPage = lazy(() => import('../pages/AgentEditorPage'));
+const AgentDetailPage = lazy(() => import('../pages/AgentDetailPage'));
+const DashboardPage = lazy(() => import('../pages/DashboardPage'));
+const NotFoundPage = lazy(() => import('../pages/NotFoundPage'));
+const page = (element) => <Suspense fallback={<LoadingState label="Loading page" />}>{element}</Suspense>;
 
 export const router = createBrowserRouter([
-  { path: '/login', element: <AuthPage key="login" /> },
-  { path: '/register', element: <AuthPage key="register" register /> },
+  { path: '/login', element: page(<AuthPage key="login" />) },
+  { path: '/register', element: page(<AuthPage key="register" register />) },
   { element: <ProtectedRoute />, children: [
   {
     path: '/',
     element: <DashboardLayout />,
     children: [
-      { index: true, element: <DashboardPage /> },
-      { path: 'agents', element: <AgentsPage /> },
-      { path: 'agents/new', element: <AgentEditorPage /> },
-      { path: 'agents/:agentId', element: <AgentDetailPage /> },
-      { path: 'agents/:agentId/edit', element: <AgentEditorPage /> },
-      { path: 'explore', element: <TemplateMarketplacePage /> },
-      { path: 'workflows', element: <WorkflowsPage /> },
-      { path: 'workflows/new', element: <WorkflowEditorPage /> },
-      { path: 'workflows/:workflowId', element: <WorkflowEditorPage /> },
-      { path: 'chat-history', element: <ChatHistoryPage /> },
-      { path: 'conversations/:conversationId', element: <ConversationPage /> },
-      { path: 'settings', element: <SettingsPage /> },
-      { path: '*', element: <NotFoundPage /> },
+      { index: true, element: page(<DashboardPage />) },
+      { path: 'agents', element: page(<AgentsPage />) },
+      { path: 'agents/new', element: page(<AgentEditorPage />) },
+      { path: 'agents/:agentId', element: page(<AgentDetailPage />) },
+      { path: 'agents/:agentId/edit', element: page(<AgentEditorPage />) },
+      { path: 'explore', element: page(<TemplateMarketplacePage />) },
+      { path: 'workflows', element: page(<WorkflowsPage />) },
+      { path: 'workflows/new', element: page(<WorkflowEditorPage />) },
+      { path: 'workflows/:workflowId', element: page(<WorkflowEditorPage />) },
+      { path: 'chat-history', element: page(<ChatHistoryPage />) },
+      { path: 'conversations/:conversationId', element: page(<ConversationPage />) },
+      { path: 'settings', element: page(<SettingsPage />) },
+      { path: '*', element: page(<NotFoundPage />) },
     ],
   },
   ] },

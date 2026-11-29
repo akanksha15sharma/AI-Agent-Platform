@@ -24,7 +24,11 @@ test('authenticated CRUD contracts, validation, missing records, and database ou
   assert.equal(created.status, 201);
   assert.equal(created.body.name, 'Assistant');
   const id = created.body.id;
-  assert.equal((await call()).body.length, 1);
+  const listed = (await call()).body;
+  assert.equal(listed.length, 1);
+  assert.deepEqual(listed[0], created.body, 'lean list preserves the document JSON contract');
+  assert.equal(listed[0]._id, undefined);
+  assert.equal(listed[0].__v, undefined);
   assert.equal((await call('/bad')).status, 400);
   assert.equal((await call('/' + id)).body.id, id);
   assert.equal((await call('/' + id, 'PUT', { ...input, status: 'invalid' })).status, 400);
@@ -52,4 +56,11 @@ test('database connection errors never log driver credentials', async (t) => {
   assert.ok(messages[0].includes('Invalid MongoDB URI'));
   assert.ok(messages[1].includes('authentication failed'));
   assert.ok(messages.every((message) => !message.includes('SECRET') && !message.includes('private-host')));
+});
+
+test('agent compound indexes support owner-scoped list and search ordering', async () => {
+  const { default: Agent } = await import('../models/Agent.js');
+  const keys = Agent.schema.indexes().map(([key]) => key);
+  assert.ok(keys.some((key) => JSON.stringify(key) === JSON.stringify({ owner: 1, createdAt: -1, _id: -1 })));
+  assert.ok(keys.some((key) => JSON.stringify(key) === JSON.stringify({ owner: 1, updatedAt: -1, _id: -1 })));
 });

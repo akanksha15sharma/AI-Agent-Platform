@@ -15,7 +15,9 @@ router.param('id', (_req, _res, next, id) => {
   next();
 });
 router.get('/', async (req, res) => {
-  res.json(await Agent.find({ owner: req.user._id }).sort({ createdAt: -1 }));
+  // Read-only lists do not need hydrated Mongoose documents. Preserve the JSON contract.
+  const rows = await Agent.find({ owner: req.user._id }).sort({ createdAt: -1, _id: -1 }).lean();
+  res.json(rows.map(({ _id, __v, ...agent }) => ({ ...agent, id: String(_id) })));
 });
 router.post('/', async (req, res) => {
   const agent = await Agent.create({ ...validateAgent(req.body), owner: req.user._id });

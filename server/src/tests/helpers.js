@@ -62,7 +62,7 @@ export function mockDatabase(t) {
   stub(Session, 'deleteOne', async (filter) => { const found = sessions.get(filter._id); if (found && String(found.user) === String(filter.user)) sessions.delete(filter._id); });
   const owned = (row, filter) => row && String(row.owner) === String(filter.owner) && String(row._id) === String(filter._id);
   stub(Agent, 'create', async (values) => { const row = new Agent(values); await row.validate(); agents.set(row.id, row); return row; });
-  stub(Agent, 'find', (filter) => ({ sort: async () => [...agents.values()].filter((row) => String(row.owner) === String(filter.owner)) }));
+  stub(Agent, 'find', (filter) => ({ sort: () => ({ lean: async () => [...agents.values()].filter((row) => String(row.owner) === String(filter.owner)).sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)).map((row) => row.toObject()) }) }));
   stub(Agent, 'findOne', async (filter) => { const row = agents.get(String(filter._id)); return owned(row, filter) ? row : null; });
   stub(Agent, 'findOneAndUpdate', async (filter, values, options) => {
     if (!options.runValidators) throw new Error('Update must enable validation');

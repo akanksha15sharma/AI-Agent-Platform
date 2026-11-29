@@ -838,3 +838,97 @@ bundles, temporary Chrome profiles, screenshots, and results stay in ignored
 process/socket operations fail with EPERM. Browser scenarios therefore remain
 unverified here; the harness is available to run in an unrestricted environment.
 No fixture user data is shipped in the normal production entry bundle.
+
+### Performance audit and optimization
+
+Measured with the same installed toolchain using production builds before and
+after this change. Values below are decimal kB; gzip uses Node `gzipSync` for
+both builds (Vite's displayed estimate uses different compression settings).
+The baseline was UI commit `04022e4`.
+
+| JavaScript metric | Before | After | Interpretation |
+| --- | ---: | ---: | --- |
+| Initial static dependency graph, raw | 430.267 kB | 366.866 kB | 14.7% less JS before the selected route |
+| Initial static dependency graph, gzip | 130.914 kB | 116.853 kB | 10.7% less compressed initial JS |
+| All emitted JS, raw | 430.267 kB | 439.809 kB | Splitting introduces loader/shared-chunk overhead |
+| All emitted JS, gzip (sum of chunks) | 130.914 kB | 146.557 kB | Separate compression costs more if every route is visited |
+
+The initial graph excludes the selected page's dynamic chunk and its dynamic
+shared dependencies, which the browser also fetches when that route renders.
+These are bundle measurements, not measured improvements in LCP, API latency,
+React commit duration, or database execution time. CSS remains shared. There is
+no global vendor-chunk rule: Vite shares modules based on the actual import graph.
+
+- **Route loading (`client/src/router/index.jsx`):** twelve page modules use
+  `React.lazy` with literal dynamic imports. Route-level `Suspense` shows the
+  existing accessible skeleton while preserving the shell. Auth checks, nested
+  layouts, URL parameters, edit/new routes, and login/register behavior remain.
+  Vite content hashes support normal asset caching on revisits. A failed chunk
+  import reaches React Router's existing error boundary; reloading requires a
+  working connection and deployment serving the referenced assets.
+- **Rendering (`WorkflowBuilder`, `WorkflowCanvas`):** memoized saved-draft
+  serialization, agent ID lookup, missing-agent checks, and filtered palette
+  depend on their actual inputs. The canvas uses `memo` with a stable `onChange`
+  callback, so typing execution input does not rebuild the graph. Draft edits,
+  ownership changes, and execution progress still update it. ID lookup changes
+  nested step/agent scanning into set membership checks. Memoization is selective;
+  it is not applied indiscriminately to inexpensive components.
+- **Requests (`useNotificationCount`, `services/singleFlight.js`):** overlapping
+  polling/focus/visibility refreshes share pending work instead of cancelling and
+  restarting requests. Results are not cached. Notification mutations invalidate
+  pending work; authoritative returned counts override older requests. Cleanup
+  aborts and clears work for safe remounts. Existing search debounce, abort/stale
+  response protection, hidden-tab polling suppression, and no-store API policies
+  are retained. No cross-user cache or authentication changes were introduced.
+- **MongoDB (`models/Agent.js`, `routes/agents.routes.js`):** owner-prefixed
+  compound indexes match descending creation and update ordering. Lists use a
+  deterministic `_id` tiebreaker and `lean()` to avoid document hydration; explicit
+  mapping preserves the existing `id`/no-`_id`/no-`__v` JSON contract. Agent
+  instructions and other existing fields remain available. Conversation and
+  workflow lists already have matching indexes; search already uses lean reads,
+  narrow projections, bounded results/timeouts, and concurrent queries. Dashboard
+  aggregations already run concurrently and project away message text. Regex
+  substring search and lifetime analytics still scale with an owner's data;
+  these indexes do not turn arbitrary regex matching into indexed text search.
+
+Mongoose declares the new indexes; confirm they are created in the target Atlas
+cluster (or apply them through your normal migration process if automatic index
+creation is disabled). No destructive index sync/drop is performed. Validate
+with `explain('executionStats')` against representative owned data and compare
+`totalKeysExamined`, `totalDocsExamined`, blocking sort stages, and execution time.
+No live Atlas benchmark was possible in this environment; index storage/write
+cost is a tradeoff, and unbounded agent lists remain a future pagination concern.
+
+```mermaid
+flowchart LR
+    URL[Route navigation] --> Guard[Existing authentication guard]
+    Guard --> Shell[Persistent dashboard shell]
+    Shell --> Lazy[Fetch selected page chunk]
+    Lazy --> API[Existing owned API requests]
+    API --> Query[Owner filter + compound index + lean list]
+    Query --> JSON[Preserved response contract]
+    JSON --> UI[Page and selectively memoized workflow canvas]
+    Events[Polling / focus / visibility] --> Pending[Share pending count request]
+    Mutation[Notification mutation] --> Invalidate[Abort and invalidate old request]
+    Invalidate --> Pending
+```
+
+Reproduce checks and bundle measurements:
+
+```bash
+npm test --prefix client
+npm run test:render --prefix client
+npm test --prefix server
+npm run build
+npm run test:splitting --prefix client
+npm run bundle:report --prefix client
+npm run test:browser --prefix client
+```
+
+The manifest-based splitting check verifies all twelve pages are dynamic entries
+outside the entry's static dependency graph. Client tests cover pending-request
+sharing, retry after rejection, and cancellation/restart races. Server tests
+verify list response compatibility and compound index definitions, alongside
+existing CRUD, ownership, auth, chat, workflow, analytics, and notification tests.
+Browser execution remains blocked by Chrome `EPERM` process/socket restrictions;
+SSR render checks do not establish interactive behavior or real-world speed.

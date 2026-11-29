@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAgents } from '../../hooks/useAgents';
 import Button from '../../components/ui/Button';
@@ -22,14 +22,17 @@ export default function WorkflowBuilder({ initialWorkflow }) {
   const [execution, setExecution] = useState({ status: 'idle', steps: {}, output: '', error: '' });
   const controller = useRef(null);
   const mounted = useRef(false);
-  const owned = agents.data || [];
-  const dirty = !saved || JSON.stringify(draft) !== JSON.stringify(workflowDraft(saved));
-  const missing = draft.steps.some((step) => !owned.some((agent) => agent.id === step.agentId));
+  const owned = useMemo(() => agents.data || [], [agents.data]);
+  const savedDraft = useMemo(() => saved ? JSON.stringify(workflowDraft(saved)) : null, [saved]);
+  const dirty = useMemo(() => !saved || JSON.stringify(draft) !== savedDraft, [draft, saved, savedDraft]);
+  const ownedIds = useMemo(() => new Set(owned.map((agent) => agent.id)), [owned]);
+  const missing = useMemo(() => draft.steps.some((step) => !ownedIds.has(step.agentId)), [draft.steps, ownedIds]);
+  const visibleAgents = useMemo(() => { const query = search.trim().toLowerCase(); return owned.filter((agent) => agent.name.toLowerCase().includes(query)); }, [owned, search]);
   const reason = !saved || dirty ? 'Save your current workflow before running.' : agents.loading ? 'Loading agents…' : agents.error ? 'Reload your agents before running.' : missing ? 'Remove unavailable agents before running.' : !isConnected(draft) ? 'Add agents and connect every step before running.' : '';
   const enabled = !reason && !saving;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; controller.current?.abort(); }; }, []);
   useEffect(() => { if (!cooldown) return; const timer = setTimeout(() => setCooldown((value) => Math.max(0, value - 1)), 1000); return () => clearTimeout(timer); }, [cooldown]);
-  function change(next) { setDraft(next); setExecution({ status: 'idle', steps: {}, output: '', error: '' }); }
+  const change = useCallback((next) => { setDraft(next); setExecution({ status: 'idle', steps: {}, output: '', error: '' }); }, []);
   async function save(event) {
     event.preventDefault(); if (saving || running) return;
     setSaving(true); setError('');
@@ -61,7 +64,7 @@ export default function WorkflowBuilder({ initialWorkflow }) {
       <Card className="space-y-4 p-5 lg:sticky lg:top-24"><h2 className="font-semibold">Your agents</h2><p className="text-xs text-muted">Add up to 8 steps. You may use an agent more than once.</p>
         {agents.loading && <p role="status" className="text-sm text-muted">Loading agents…</p>}
         {agents.error && <div role="alert"><p className="mb-2 text-sm text-danger">{agents.error}</p><Button variant="secondary" onClick={agents.reload}>Try again</Button></div>}
-        {agents.data && <><label className="block text-sm">Find an agent<input value={search} onChange={(event) => setSearch(event.target.value)} className="mt-1 w-full rounded-lg border border-line-strong px-3 py-2" /></label><div className="max-h-96 space-y-3 overflow-y-auto">{owned.filter((agent) => agent.name.toLowerCase().includes(search.trim().toLowerCase())).map((agent) => <div key={agent.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-muted p-3"><span className="min-w-0 break-words text-sm font-medium">{agent.name}</span><Button size="sm" variant="secondary" disabled={running || saving || draft.steps.length >= 8} onClick={() => change({ ...draft, steps: [...draft.steps, { id: crypto.randomUUID(), agentId: agent.id }] })} aria-label={`Add ${agent.name} to workflow`}>Add</Button></div>)}</div>{!owned.length && <p className="text-sm text-muted">No agents yet. <a href="/agents/new" className="text-accent">Create an agent</a> first.</p>}{owned.length > 0 && !owned.some((agent) => agent.name.toLowerCase().includes(search.trim().toLowerCase())) && <p className="text-sm text-muted">No matching agents.</p>}</>}
+        {agents.data && <><label className="block text-sm">Find an agent<input value={search} onChange={(event) => setSearch(event.target.value)} className="mt-1 w-full rounded-lg border border-line-strong px-3 py-2" /></label><div className="max-h-96 space-y-3 overflow-y-auto">{visibleAgents.map((agent) => <div key={agent.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-muted p-3"><span className="min-w-0 break-words text-sm font-medium">{agent.name}</span><Button size="sm" variant="secondary" disabled={running || saving || draft.steps.length >= 8} onClick={() => change({ ...draft, steps: [...draft.steps, { id: crypto.randomUUID(), agentId: agent.id }] })} aria-label={`Add ${agent.name} to workflow`}>Add</Button></div>)}</div>{!owned.length && <p className="text-sm text-muted">No agents yet. <a href="/agents/new" className="text-accent">Create an agent</a> first.</p>}{owned.length > 0 && !visibleAgents.length && <p className="text-sm text-muted">No matching agents.</p>}</>}
       </Card>
       <div className="space-y-5 lg:col-span-2"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">Connect steps to run top to bottom. Drag or use arrows to reorder.</p><Button size="sm" variant="secondary" disabled={running || saving || draft.steps.length < 2} onClick={() => change({ ...draft, connections: chainConnections(draft.steps) })}>Connect all</Button></div>
         <WorkflowCanvas draft={draft} agents={owned} onChange={change} disabled={running || saving || agents.loading} execution={execution} />

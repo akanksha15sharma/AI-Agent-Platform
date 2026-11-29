@@ -3,3 +3,5 @@ await import('./workflows.test.js');
 await import('./search.test.js');
 await import('./notifications.test.js');
 await import('./design.test.js');
+
+await import('./performance.test.js');

@@ -14,4 +14,8 @@ const schema = new mongoose.Schema({
   toJSON: { transform(_doc, value) { value.id = value._id.toString(); delete value._id; delete value.__v; return value; } },
 });
 
+// Owner equality followed by list/search ordering; indexes also isolate legacy rows.
+schema.index({ owner: 1, createdAt: -1, _id: -1 });
+schema.index({ owner: 1, updatedAt: -1, _id: -1 });
+
 export default mongoose.model('Agent', schema);

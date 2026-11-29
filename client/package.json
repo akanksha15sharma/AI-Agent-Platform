@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "node src/tests/run.js",
     "test:browser": "node src/tests/browser/run.js",
-    "test:render": "node src/tests/render/run.js"
+    "test:render": "node src/tests/render/run.js",
+    "bundle:report": "node scripts/bundle-report.js",
+    "test:splitting": "node scripts/check-splitting.js"
   },
   "dependencies": {
     "lucide-react": "^1.72.0",

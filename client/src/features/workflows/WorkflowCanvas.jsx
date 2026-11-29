@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Trash2 } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
 import { moveStep, removeStep, toggleConnection } from './workflowGraph';
 
-export default function WorkflowCanvas({ draft, agents, onChange, disabled, execution }) {
+function WorkflowCanvas({ draft, agents, onChange, disabled, execution }) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
   return <section aria-label="Visual workflow chain" className="space-y-3">
     <div className="rounded-lg border border-dashed border-line-strong p-3 text-center text-sm text-muted">Workflow input ↓</div>
@@ -24,3 +25,5 @@ export default function WorkflowCanvas({ draft, agents, onChange, disabled, exec
     <div className="rounded-lg border border-dashed border-line-strong p-3 text-center text-sm text-muted">↓ Final output</div>
   </section>;
 }
+
+export default memo(WorkflowCanvas);
