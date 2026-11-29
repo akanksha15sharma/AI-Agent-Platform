@@ -9,9 +9,9 @@ export default function AgentCard({ agent }) {
   const status = statusMeta[agent.status];
 
   return (
-    <Card className="flex flex-col p-5 transition duration-200 hover:border-slate-300 hover:shadow-md">
+    <Card className="flex flex-col p-5 transition duration-200 hover:border-line-strong hover:shadow-md">
       <div className="flex items-start justify-between gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-accent">
           <CategoryIcon className="h-5 w-5" aria-hidden="true" />
         </span>
         <Badge tone={status.tone} dot>
@@ -19,11 +19,11 @@ export default function AgentCard({ agent }) {
         </Badge>
       </div>
 
-      <h3 className="mt-4 font-semibold text-slate-900">{agent.name}</h3>
-      <p className="mb-5 mt-1 line-clamp-2 text-sm leading-relaxed text-slate-600">{agent.description}</p>
+      <h3 className="mt-4 font-semibold text-ink">{agent.name}</h3>
+      <p className="mb-5 mt-1 line-clamp-2 text-sm leading-relaxed text-muted">{agent.description}</p>
 
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-        <span className="text-xs font-medium text-slate-500">{categoryLabel}</span>
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <span className="text-xs font-medium text-muted">{categoryLabel}</span>
         <div className="flex items-center gap-1.5">
           <Button to={`/agents/${agent.id}`} variant="secondary" size="sm" aria-label={`View ${agent.name}`}>
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />

@@ -1,13 +1,13 @@
 import { cn } from '../../utils/cn';
 
 const tones = {
-  neutral: { wrap: 'bg-slate-100 text-slate-600 ring-slate-500/15', dot: 'bg-slate-400' },
-  success: { wrap: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', dot: 'bg-emerald-500' },
-  warning: { wrap: 'bg-amber-50 text-amber-700 ring-amber-600/20', dot: 'bg-amber-500' },
+  neutral: { wrap: 'bg-surface-muted text-muted ring-line', dot: 'bg-subtle' },
+  success: { wrap: 'bg-success-soft text-success ring-success/20', dot: 'bg-success' },
+  warning: { wrap: 'bg-warning-soft text-warning ring-warning/20', dot: 'bg-warning' },
 };
 
 export default function Badge({ tone = 'neutral', dot = false, children }) {
-  const style = tones[tone];
+  const style = tones[tone] || tones.neutral;
   return (
     <span
       className={cn(

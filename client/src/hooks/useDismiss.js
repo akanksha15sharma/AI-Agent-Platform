@@ -6,10 +6,10 @@ export function useDismiss(ref, onDismiss, enabled = true) {
     if (!enabled) return undefined;
 
     const handlePointerDown = (event) => {
-      if (ref.current && !ref.current.contains(event.target)) onDismiss();
+      if (ref.current && !ref.current.contains(event.target)) onDismiss({ reason: 'outside' });
     };
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') onDismiss();
+      if (event.key === 'Escape') onDismiss({ reason: 'escape' });
     };
 
     document.addEventListener('pointerdown', handlePointerDown);

@@ -1,0 +1,10 @@
+import { build } from 'vite';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const output = resolve(root, '.ui-test/render');
+await build({ root, configFile: resolve(root, 'vite.config.js'), logLevel: 'error', build: { ssr: resolve(root, 'src/tests/render/entry.jsx'), outDir: output, emptyOutDir: true, rollupOptions: { output: { entryFileNames: 'checks.mjs' } } } });
+const { renderChecks } = await import(pathToFileURL(resolve(output, 'checks.mjs')).href);
+const checks = renderChecks();
+for (const check of checks) console.log(`${check.passed ? 'PASS' : 'FAIL'} ${check.name}`);
+if (checks.some((check) => !check.passed)) process.exitCode = 1;

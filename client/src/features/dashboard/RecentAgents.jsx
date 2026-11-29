@@ -15,7 +15,7 @@ export default function RecentAgents({ agents, className }) {
         </h2>
         <Link
           to="/agents"
-          className="rounded text-sm font-medium text-brand-600 transition-colors hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+          className="rounded text-sm font-medium text-accent transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           View all
         </Link>

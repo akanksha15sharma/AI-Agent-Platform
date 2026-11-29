@@ -8,7 +8,7 @@ export default function Avatar({ name, size = 'md', className }) {
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full bg-brand-100 font-semibold text-brand-700',
+        'inline-flex shrink-0 items-center justify-center rounded-full bg-brand-100 font-semibold text-accent',
         sizes[size],
         className,
       )}

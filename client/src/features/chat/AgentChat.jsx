@@ -73,30 +73,30 @@ export default function AgentChat({ conversation, agent, onSaved, onRefreshed })
   }
 
   return <Card className="max-w-3xl overflow-hidden">
-    <div className="flex items-center justify-between gap-4 border-b border-slate-100 p-5">
-      <h2 className="flex items-center gap-2 font-semibold"><MessageSquare className="h-5 w-5 text-brand-600" aria-hidden="true" />{agent ? `Chat with ${agent.name}` : 'Saved conversation'}</h2>
-      <span className="text-xs text-slate-500">Saved in MongoDB</span>
+    <div className="flex items-center justify-between gap-4 border-b border-line p-5">
+      <h2 className="flex items-center gap-2 font-semibold"><MessageSquare className="h-5 w-5 text-accent" aria-hidden="true" />{agent ? `Chat with ${agent.name}` : 'Saved conversation'}</h2>
+      <span className="text-xs text-muted">Saved in MongoDB</span>
     </div>
-    <p className="px-5 pt-4 text-xs text-slate-500">Completed exchanges are saved in MongoDB. Current agent instructions and recent messages are sent to Google Gemini.</p>
+    <p className="px-5 pt-4 text-xs text-muted">Completed exchanges are saved in MongoDB. Current agent instructions and recent messages are sent to Google Gemini.</p>
     <div ref={logRef} role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions" className="max-h-[32rem] min-h-40 space-y-4 overflow-y-auto p-5">
-      {!messages.length && !pending && <p className="py-8 text-center text-sm text-slate-500">{agent ? 'Send a message to run this agent.' : 'This conversation has no saved messages.'}</p>}
-      {messages.map((message, index) => <div key={index} className={message.role === 'user' ? 'ml-6 rounded-xl bg-brand-50 p-4' : 'mr-6 rounded-xl bg-slate-50 p-4'}>
-        <p className="mb-1 text-xs font-semibold text-slate-500">{message.role === 'user' ? 'You' : conversation.agentName}</p>
-        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-800">{message.content}</p>
-        {message.truncated && <p className="mt-2 text-xs text-amber-700">Reply reached the output limit. Ask the agent to continue.</p>}
+      {!messages.length && !pending && <p className="py-8 text-center text-sm text-muted">{agent ? 'Send a message to run this agent.' : 'This conversation has no saved messages.'}</p>}
+      {messages.map((message, index) => <div key={index} className={message.role === 'user' ? 'ml-6 rounded-xl bg-brand-50 p-4' : 'mr-6 rounded-xl bg-surface-muted p-4'}>
+        <p className="mb-1 text-xs font-semibold text-muted">{message.role === 'user' ? 'You' : conversation.agentName}</p>
+        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">{message.content}</p>
+        {message.truncated && <p className="mt-2 text-xs text-warning">Reply reached the output limit. Ask the agent to continue.</p>}
       </div>)}
-      {pending && <><div className="ml-6 rounded-xl bg-brand-50 p-4"><p className="mb-1 text-xs font-semibold text-slate-500">You</p><p className="whitespace-pre-wrap break-words text-sm">{pending}</p></div><p role="status" className="text-sm text-slate-500">Generating a reply…</p></>}
+      {pending && <><div className="ml-6 rounded-xl bg-brand-50 p-4"><p className="mb-1 text-xs font-semibold text-muted">You</p><p className="whitespace-pre-wrap break-words text-sm">{pending}</p></div><p role="status" className="text-sm text-muted">Generating a reply…</p></>}
     </div>
-    <form onSubmit={send} aria-busy={Boolean(pending)} className="space-y-3 border-t border-slate-100 p-5">
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {!agent && <p role="status" className="text-sm text-amber-700">This agent is no longer available. Saved messages are read-only.</p>}
-      {contextFull && <p role="status" className="text-sm text-amber-700">This conversation has reached 100 turns. Create another conversation to continue.</p>}
+    <form onSubmit={send} aria-busy={Boolean(pending)} className="space-y-3 border-t border-line p-5">
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {!agent && <p role="status" className="text-sm text-warning">This agent is no longer available. Saved messages are read-only.</p>}
+      {contextFull && <p role="status" className="text-sm text-warning">This conversation has reached 100 turns. Create another conversation to continue.</p>}
       <label htmlFor="agent-chat-message" className="block text-sm font-medium">Message</label>
-      <textarea ref={inputRef} id="agent-chat-message" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={8000} rows={3} disabled={Boolean(pending) || contextFull || !agent} placeholder="Ask your agent a question…" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-brand-600 disabled:bg-slate-50" onKeyDown={(event) => {
+      <textarea ref={inputRef} id="agent-chat-message" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={8000} rows={3} disabled={Boolean(pending) || contextFull || !agent} placeholder="Ask your agent a question…" className="w-full rounded-lg border border-line-strong px-3 py-2 text-sm focus:outline-accent disabled:bg-surface-muted" onKeyDown={(event) => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form.requestSubmit(); }
       }} />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-xs text-slate-500">Enter to send · Shift+Enter for a new line</span>
+        <span className="text-xs text-muted">Enter to send · Shift+Enter for a new line</span>
         {pending ? <Button variant="secondary" onClick={() => requestRef.current?.abort()}>Stop</Button> : <Button type="submit" disabled={!draft.trim() || cooldown > 0 || contextFull || !agent}><Send className="h-4 w-4" aria-hidden="true" />{cooldown ? `Wait ${cooldown}s` : 'Send message'}</Button>}
       </div>
     </form>

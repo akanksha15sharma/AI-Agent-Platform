@@ -11,11 +11,11 @@ export default function ActivityItem({ item }) {
         <Icon className="h-4 w-4" aria-hidden="true" />
       </span>
       <div className="min-w-0">
-        <p className="text-sm leading-relaxed text-slate-600">
-          <Link to={item.href} className="font-medium text-slate-900 hover:text-brand-600 hover:underline">{item.agent}</Link> {item.message}
-          {item.subject && <span className="block truncate text-xs text-slate-500">{item.subject}</span>}
+        <p className="text-sm leading-relaxed text-muted">
+          <Link to={item.href} className="font-medium text-ink hover:text-accent hover:underline">{item.agent}</Link> {item.message}
+          {item.subject && <span className="block truncate text-xs text-muted">{item.subject}</span>}
         </p>
-        <time dateTime={item.occurredAt} className="mt-0.5 block text-xs text-slate-500">{new Date(item.occurredAt).toLocaleString()}</time>
+        <time dateTime={item.occurredAt} className="mt-0.5 block text-xs text-muted">{new Date(item.occurredAt).toLocaleString()}</time>
       </div>
     </li>
   );

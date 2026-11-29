@@ -8,7 +8,10 @@ import { cn } from '../../utils/cn';
 export default function Popover({ renderTrigger, children, panelClassName }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback((event) => {
+    setOpen(false);
+    if (event?.reason === 'escape') requestAnimationFrame(() => ref.current?.querySelector('button')?.focus());
+  }, []);
   useDismiss(ref, close, open);
 
   return (
@@ -17,7 +20,7 @@ export default function Popover({ renderTrigger, children, panelClassName }) {
       {open && (
         <div
           className={cn(
-            'absolute right-0 z-50 mt-2 animate-pop rounded-xl border border-slate-200 bg-white shadow-lg',
+            'fixed inset-x-4 top-[8.5rem] z-50 max-h-[calc(100dvh-10rem)] animate-pop overflow-y-auto rounded-2xl border border-line bg-surface shadow-xl max-sm:w-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2',
             panelClassName,
           )}
         >

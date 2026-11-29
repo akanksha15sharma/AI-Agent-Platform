@@ -1,12 +1,4 @@
 import { cn } from '../../utils/cn';
-
 export default function Card({ className, children, ...props }) {
-  return (
-    <div
-      className={cn('rounded-xl border border-slate-200 bg-white shadow-sm', className)}
-      {...props}
-    >
-      {children}
-    </div>
-  );
+  return <div className={cn('app-card', className)} {...props}>{children}</div>;
 }

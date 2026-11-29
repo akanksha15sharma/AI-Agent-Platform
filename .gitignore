@@ -7,3 +7,6 @@ dist
 npm-debug.log*
 .vscode/*
 !.vscode/extensions.json
+
+# Local browser regression artifacts
+client/.ui-test/

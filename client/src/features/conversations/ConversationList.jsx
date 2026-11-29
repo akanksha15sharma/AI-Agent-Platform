@@ -1,3 +1,4 @@
+import LoadingState from '../../components/ui/LoadingState';
 import { useEffect, useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MessagesSquare } from 'lucide-react';
@@ -22,21 +23,21 @@ function CreateForm({ agents, fixedAgent }) {
     try { const saved = await createConversation(fixedAgent?.id || agentId, title); navigate(`/conversations/${saved.id}`); }
     catch (err) { setError(err.message); setPending(false); }
   }
-  if (!agents.length) return <p className="text-sm text-slate-500">Create an agent before starting a conversation. <Link to="/agents/new" className="text-brand-600">Create agent</Link></p>;
+  if (!agents.length) return <p className="text-sm text-muted">Create an agent before starting a conversation. <Link to="/agents/new" className="text-accent">Create agent</Link></p>;
   return <form onSubmit={create} className="space-y-3" aria-busy={pending}>
     <h3 className="font-medium">New conversation</h3>
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2">
-      {!fixedAgent && <label htmlFor={`${id}-agent`} className="text-sm font-medium">Agent<select id={`${id}-agent`} value={agentId} onChange={(event) => setAgentId(event.target.value)} required className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2"><option value="">Choose an agent</option>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>}
-      <label htmlFor={`${id}-title`} className="text-sm font-medium">Title (optional)<input id={`${id}-title`} value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} placeholder="New conversation" className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
+      {!fixedAgent && <label htmlFor={`${id}-agent`} className="text-sm font-medium">Agent<select id={`${id}-agent`} value={agentId} onChange={(event) => setAgentId(event.target.value)} required className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-3 py-2"><option value="">Choose an agent</option>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>}
+      <label htmlFor={`${id}-title`} className="text-sm font-medium">Title (optional)<input id={`${id}-title`} value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} placeholder="New conversation" className="mt-1 block w-full rounded-lg border border-line-strong px-3 py-2" /></label>
     </fieldset>
     <Button type="submit" disabled={pending}>{pending ? 'Creating…' : 'Create conversation'}</Button>
   </form>;
 }
 function GlobalCreate() {
   const state = useAgents();
-  if (state.loading) return <p role="status" className="text-sm text-slate-500">Loading your agents…</p>;
-  if (state.error) return <div role="alert"><p className="mb-3 text-sm text-red-700">{state.error}</p><Button variant="secondary" onClick={state.reload}>Retry loading agents</Button></div>;
+  if (state.loading) return <p role="status" className="text-sm text-muted">Loading your agents…</p>;
+  if (state.error) return <div role="alert"><p className="mb-3 text-sm text-danger">{state.error}</p><Button variant="secondary" onClick={state.reload}>Retry loading agents</Button></div>;
   return <CreateForm agents={state.data} />;
 }
 
@@ -55,15 +56,15 @@ export default function ConversationList({ agent }) {
   }, [agent?.id, page, attempt]);
   return <section className="space-y-5" aria-label={agent ? 'Agent conversations' : 'Conversation history'}>
     <Card className="p-5">{agent ? <CreateForm agents={[agent]} fixedAgent={agent} /> : <GlobalCreate />}</Card>
-    {state.loading && <p role="status" className="text-slate-500">Loading conversations…</p>}
-    {state.error && <div role="alert" className="space-y-3 rounded-lg border border-red-200 bg-red-50 p-4"><p className="text-red-700">{state.error}</p><Button variant="secondary" onClick={reload}>Try again</Button></div>}
+    {state.loading && <LoadingState label="Loading conversations" count={2} />}
+    {state.error && <div role="alert" className="space-y-3 rounded-lg border border-danger/25 bg-danger-soft p-4"><p className="text-danger">{state.error}</p><Button variant="secondary" onClick={reload}>Try again</Button></div>}
     {state.data?.items.length === 0 && <Card><EmptyState icon={MessagesSquare} title="No conversations on this page" description="Start a conversation above or return to an earlier page." /></Card>}
     <div className="grid gap-4 sm:grid-cols-2">{state.data?.items.map((conversation) => <Card key={conversation.id} className="space-y-4 p-5">
-      <div><Link to={`/conversations/${conversation.id}`} className="break-words text-lg font-semibold text-brand-700 hover:underline">{conversation.title}</Link><p className="mt-1 text-sm text-slate-500">{conversation.agentName} · {conversation.revision} exchanges</p><p className="mt-1 text-xs text-slate-400">Updated {new Date(conversation.updatedAt).toLocaleString()}</p></div>
-      {conversation.lastMessage && <p className="line-clamp-2 break-words text-sm text-slate-600">{conversation.lastMessage}</p>}
+      <div><Link to={`/conversations/${conversation.id}`} className="break-words text-lg font-semibold text-accent hover:underline">{conversation.title}</Link><p className="mt-1 text-sm text-muted">{conversation.agentName} · {conversation.revision} exchanges</p><p className="mt-1 text-xs text-subtle">Updated {new Date(conversation.updatedAt).toLocaleString()}</p></div>
+      {conversation.lastMessage && <p className="line-clamp-2 break-words text-sm text-muted">{conversation.lastMessage}</p>}
       <Button to={`/conversations/${conversation.id}`} size="sm">Resume conversation</Button>
       <ConversationActions conversation={conversation} onRenamed={reload} onDeleted={reload} />
     </Card>)}</div>
-    <div className="flex items-center gap-3"><Button variant="secondary" disabled={state.loading || page === 1} onClick={() => setPage((value) => value - 1)}>Previous</Button><span className="text-sm text-slate-500">Page {page}</span><Button variant="secondary" disabled={state.loading || !state.data?.hasMore} onClick={() => setPage((value) => value + 1)}>Next</Button></div>
+    <div className="flex items-center gap-3"><Button variant="secondary" disabled={state.loading || page === 1} onClick={() => setPage((value) => value - 1)}>Previous</Button><span className="text-sm text-muted">Page {page}</span><Button variant="secondary" disabled={state.loading || !state.data?.hasMore} onClick={() => setPage((value) => value + 1)}>Next</Button></div>
   </section>;
 }

@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Build, run and manage AI agents." />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      let choice;
+      try { choice = localStorage.getItem('ai-agent-platform-theme'); } catch {}
+      const theme = choice === 'light' || choice === 'dark' ? choice : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+    </script>
     <title>AI Agent Platform</title>
   </head>
   <body>

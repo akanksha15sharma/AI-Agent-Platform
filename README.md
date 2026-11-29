@@ -744,3 +744,97 @@ are stubbed. Live Atlas persistence and browser interactions remain unverified
 until tested in a reachable deployment. Manual check: create an agent, open its
 alert, complete/fail a workflow, mark all read, delete an unread alert, reload, and
 confirm another account cannot see or mutate those records.
+
+## Shared UI system and accessibility
+
+The frontend uses semantic color tokens in `src/index.css` for canvas, surfaces,
+text, borders, accent, and status colors. Existing feature pages now use these
+shared tokens rather than assuming white backgrounds. The chart SVGs also use
+semantic variables for lines, labels, and series. Light and dark palettes have
+checked text contrast pairs (4.5:1), input boundaries, and focus indicators (3:1).
+These checks cover token combinations, not a complete WCAG audit of every screen.
+System fonts avoid another network/font dependency.
+
+`ThemeProvider` supports Light, Dark, and System. A small early document script
+applies the saved preference before the app paints. The topbar toggle switches
+the resolved theme; Settings exposes all three choices and the real read-only
+account profile. Device-theme and cross-tab preference changes are observed.
+Only the appearance preference is stored in localStorage; authentication tokens
+and application records remain on their existing paths. Blocked preference
+storage falls back to in-memory/system behavior.
+
+Reusable components now include:
+
+| Component | Responsibility |
+| --- | --- |
+| `PageHeader` | Consistent title, supporting text, and wrapping actions |
+| `Card`, `Button`, `IconButton`, `Badge` | Surfaces, spacing, variants, states, and visible focus |
+| `FormField` | Label/control IDs, required state, hint/error descriptions, aria-invalid |
+| `LoadingState`, `Skeleton` | Announced loading status with hidden decorative placeholders |
+| `EmptyState` | Concise explanation and contextual recovery action |
+| `Dialog` | Native modal focus containment, Escape/backdrop close, scroll locking and restoration |
+| `ConfirmDialog` | Destructive action with Cancel initially focused, busy close protection, inline error |
+| `ThemeToggle` | Accessible light/dark action using shared theme state |
+| `ToastProvider` | Bounded transient feedback, dismissal, announcements, pause-on-hover/focus |
+
+Buttons have consistent sizing and explicit danger/loading variants. A disabled
+link-button prevents navigation and leaves the keyboard tab order. Forms retain
+the existing API validation, with agent-form field hints, character counts,
+connected errors, and focus on the first invalid field. Error messages remain
+inline even when a toast is also emitted. Toasts supplement successful create,
+update, delete, notification, and workflow feedback rather than announcing every
+background poll or chat reply. They are capped at three, deduplicated, rendered
+as text, dismissible, and timed with hover/focus pausing.
+
+The shell now uses a two-row mobile navbar so search and actions do not compete
+for the same narrow row. Search/popovers are viewport-bounded. The mobile sidebar
+uses the same native modal primitive, restoring opener focus when dismissed.
+Desktop navigation has a clearer active state and account footer. Route changes
+focus the main landmark, and the skip link remains available. Card grids shrink
+with their containers, long content wraps, controls have touch-friendly targets,
+and reduced-motion preferences disable decorative animation. Native delete
+confirmations are shared by agents, conversations, and workflows. Template
+previews also use the shared dialog instead of maintaining a separate modal.
+
+```mermaid
+flowchart TD
+    Root[App] --> Theme[ThemeProvider]
+    Theme --> Tokens[Semantic CSS variables: light/dark]
+    Theme --> Toast[ToastProvider]
+    Toast --> Auth[Existing AuthProvider and Router]
+    Auth --> Shell[Responsive Sidebar + Topbar + Main]
+    Shell --> Pages[Existing feature pages]
+    Pages --> Primitives[Cards, fields, loading/empty states, buttons]
+    Pages --> Modal[Dialog and ConfirmDialog]
+    API[Existing API service responses] --> Toast
+    Primitives --> Tokens
+    Modal --> Tokens
+```
+
+Verification commands:
+
+```bash
+npm test --prefix client
+npm run test:render --prefix client
+npm test --prefix server
+npm run build
+npm run test:browser --prefix client  # requires an environment able to launch Chrome
+```
+
+Logic tests cover theme validation/system resolution/storage failures, toast
+queue behavior, feedback routing, and palette contrast. Render checks build the
+actual React components with Vite and inspect their server-rendered markup for
+labels, error IDs, disabled/busy states, dialog naming, skeleton announcements,
+and recovery actions. This is not interactive DOM or screen-reader verification.
+The full backend regression suite continues to use its existing database/provider
+stubs; no server routes, ownership rules, or schemas were changed by this UI work.
+
+A separate browser harness in `src/tests/browser` bundles fixture-only data and
+mock fetches, with no production import path. It is intended to check pages in
+both themes at desktop/mobile sizes, horizontal overflow, named controls, modal
+opening/closing and focus, toasts, and empty/loading/error states. Generated
+bundles, temporary Chrome profiles, screenshots, and results stay in ignored
+`client/.ui-test/`. Chrome cannot launch in the current restricted environment:
+process/socket operations fail with EPERM. Browser scenarios therefore remain
+unverified here; the harness is available to run in an unrestricted environment.
+No fixture user data is shipped in the normal production entry bundle.

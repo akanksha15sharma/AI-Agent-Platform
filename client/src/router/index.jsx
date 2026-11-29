@@ -1,5 +1,5 @@
 import { createBrowserRouter } from 'react-router-dom';
-import { Settings } from 'lucide-react';
+import SettingsPage from '../pages/SettingsPage';
 import ProtectedRoute from '../auth/ProtectedRoute';
 import AuthPage from '../pages/AuthPage';
 import DashboardLayout from '../layouts/DashboardLayout';
@@ -13,11 +13,6 @@ import AgentEditorPage from '../pages/AgentEditorPage';
 import AgentDetailPage from '../pages/AgentDetailPage';
 import DashboardPage from '../pages/DashboardPage';
 import NotFoundPage from '../pages/NotFoundPage';
-import PlaceholderPage from '../pages/PlaceholderPage';
-
-const planned = (title, icon, description) => (
-  <PlaceholderPage title={title} icon={icon} description={description} />
-);
 
 export const router = createBrowserRouter([
   { path: '/login', element: <AuthPage key="login" /> },
@@ -38,7 +33,7 @@ export const router = createBrowserRouter([
       { path: 'workflows/:workflowId', element: <WorkflowEditorPage /> },
       { path: 'chat-history', element: <ChatHistoryPage /> },
       { path: 'conversations/:conversationId', element: <ConversationPage /> },
-      { path: 'settings', element: planned('Settings', Settings, 'Account and workspace settings are planned for an upcoming step.') },
+      { path: 'settings', element: <SettingsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },
