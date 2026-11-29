@@ -8,7 +8,7 @@ export const COOKIE_NAME = isProduction ? '__Host-ai_agent_session' : 'ai_agent_
 export const cookieOptions = {
   httpOnly: true,
   secure: isProduction,
-  sameSite: 'strict',
+  sameSite: env.cookieSameSite,
   path: '/',
 };
 export const sessionId = (jti) => createHash('sha256').update(jti).digest('hex');

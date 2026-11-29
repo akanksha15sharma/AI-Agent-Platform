@@ -1054,3 +1054,203 @@ Repository delivery is also blocked in this session: `git add` cannot create
 committed. The requested push was attempted with the existing SSH override and
 failed because `github.com` could not resolve. Changes remain in the working tree;
 no alternate repository, force push, or history rewrite was used.
+
+### Production deployment: Vercel + Render + MongoDB Atlas
+
+**Current release gate:** deployment preparation is implemented, but live checks
+have not passed. `npm run verify:live --prefix server` was run with the existing
+local server configuration: MongoDB failed in the network/DNS/access category and
+Gemini failed with safe status 502. Credentials, URI, provider bodies and replies
+were withheld. Nothing was provisioned or deployed. Production hostnames have not
+been supplied; the URLs below are placeholders to replace before release.
+
+```mermaid
+flowchart LR
+    Browser[Browser] -->|HTTPS SPA and lazy assets| Vercel[Vercel: React / Vite]
+    Browser -->|HTTPS API: credentials include| Render[Render: Express / Node 22]
+    Render -->|TLS: owned data, users and sessions| Atlas[MongoDB Atlas]
+    Render -->|HTTPS: server-only API key| Gemini[Gemini API]
+    Render -->|Secure HttpOnly host-only JWT cookie| Browser
+    RenderCheck[Render readiness probe] -->|GET /api/health/ready| Render
+    Git[Existing GitHub repository] --> Vercel
+    Git --> Render
+```
+
+The browser calls Render directly using the public `VITE_API_URL`. Vercel does
+not proxy the API or store its secrets. JWTs stay in HTTP-only cookies, session
+revocation remains in MongoDB, and Gemini keys never enter the frontend bundle.
+
+#### Configuration files
+
+- `client/vercel.json`: Vite build/output settings, basic response security
+  headers and SPA fallback for direct navigation/reloads on nested routes.
+- `client/scripts/production-build.js`: Vercel uses `npm run build:production`,
+  which rejects missing/local/non-HTTPS API URLs before building. Normal
+  `npm run build` remains available for local regression builds.
+- `render.yaml`: Node web service rooted at `server`, lockfile-based installation,
+  `npm start`, readiness endpoint, manual deploys, and secret/environment prompts.
+  The conservative default is a free instance; select a suitable paid instance
+  before relying on production availability/capacity. Blueprint creation itself
+  can initiate the first deploy; `autoDeployTrigger: off` disables later automatic
+  commit deploys, not that initial creation.
+- `server/src/config/deployment.js`: validates exact frontend origins, production
+  HTTPS, required database/provider settings, cookie mode, port and proxy hops.
+  Both packages declare Node 22; Render additionally pins 22.22.1.
+- `server/src/services/auth.js`: production cookies use the `__Host-` name,
+  `Secure`, `HttpOnly`, `Path=/`, no Domain, and configurable SameSite. Logout
+  clears the cookie with matching attributes.
+- `server/src/app.js` / `index.js`: configurable bounded proxy trust, explicit
+  `0.0.0.0` bind and Render-supplied PORT. Existing origin-checked writes and
+  credentialed CORS remain in force.
+- `/api/health`: process liveness (200 even when MongoDB is disconnected).
+  `/api/health/ready`: no-store readiness; connected state plus a MongoDB ping
+  bounded by a 2-second driver timeout, otherwise a sanitized 503. No Gemini calls
+  run on health probes; provider checks are explicit to avoid repeated billable
+  generations and provider quota making the API unhealthy.
+
+#### Environment matrix
+
+| Variable | Where | Production value |
+| --- | --- | --- |
+| `VITE_API_URL` | Vercel Production build environment | `https://your-api.onrender.com/api` or your HTTPS API custom domain |
+| `NODE_ENV` | Render | `production` (Blueprint sets it) |
+| `PORT` | Render | Platform-supplied; do not override with localhost port |
+| `CLIENT_URL` | Render | Exact frontend origin, e.g. `https://your-project.vercel.app`, without a path |
+| `MONGODB_URI` | Render secret | Personal Atlas Drivers URI with database name and encoded credentials |
+| `GEMINI_API_KEY` | Render secret | Your Gemini API key |
+| `GEMINI_MODEL` | Render | Exact model enabled for that key, verified by the live check |
+| `JWT_SECRET` | Render secret | Blueprint-generated random value; keep stable across redeploys |
+| `COOKIE_SAME_SITE` | Render | `none` for separate platform domains; `lax` preferred for same-site custom domains |
+| `TRUST_PROXY_HOPS` | Render | `1` for the configured direct Render ingress; verify actual proxy topology |
+
+Never put JWT, MongoDB, or Gemini secrets in a `VITE_` variable, a tracked `.env`,
+a Vercel URL, or a public log. `.env.example` files are documentation only; real
+local `.env` files remain ignored and unchanged. Vite embeds its API URL at build
+time, so changing the Vercel value requires a new build/deployment.
+
+#### Authentication and domain choice
+
+Separate `*.vercel.app` and `*.onrender.com` origins are cross-site. `SameSite=None`
+with `Secure` permits the cookie protocol, but browsers/privacy policies can still
+block third-party cookies. It is not possible to guarantee cross-site login by
+changing CORS alone. Prefer `https://app.yourdomain.com` on Vercel and
+`https://api.yourdomain.com` on Render, use `COOKIE_SAME_SITE=lax`, and update
+`CLIENT_URL`/`VITE_API_URL` accordingly. These are cross-origin but same-site.
+Keep the cookie host-only to the API; do not add a shared Domain.
+
+If choosing custom domains, update the Blueprint cookie value too so later
+Blueprint syncs do not reset it to `none`. For default platform domains, verify
+login with the target browsers' actual privacy settings before release; a
+same-origin API proxy is a future alternative and is not configured here.
+
+CORS returns only explicitly allowed origins and allows credentials. Every
+state-changing API request also requires an exact trusted Origin; this is the
+existing CSRF defense when cross-site cookies are enabled. Wildcard origins,
+missing Origin on writes, and arbitrary preview subdomains are not accepted.
+Keep Vercel previews isolated from production data; use explicit staging URLs
+and a separate staging backend/Atlas database if enabling authenticated previews.
+Proxy trust must match the real trusted ingress chain; do not set it to `true`
+or change hop counts without checking header handling, because IP-based rate
+limits depend on it. The current limiters are per-process, so keep one API
+instance until limits use a shared store.
+
+#### Deployment workflow, in order
+
+1. **Verify dependencies before release.** In an environment with network access,
+   configure the existing local `server/.env` securely and run:
+
+   ```bash
+   npm test --prefix client
+   npm run test:render --prefix client
+   npm test --prefix server
+   npm run test:production --prefix server
+   npm run verify:live --prefix server
+   ```
+
+   The last command exits nonzero unless both dependencies pass. MongoDB is a
+   read-only ping with index/collection creation disabled; it does not prove CRUD
+   privileges. Gemini uses one synthetic prompt and can incur normal API usage.
+   Test real persistence, auth and chat through the staging application too.
+   Do not deploy based solely on passing mocked tests.
+
+2. **Prepare Atlas.** Create a database user scoped to the application database,
+   copy the Connect → Drivers URI, include the database name, and percent-encode
+   reserved characters in credentials. Add only the required local/CI egress
+   addresses for preflight. Once the Render service is assigned, add its actual
+   Connect → Outbound CIDR ranges to Atlas Network Access. Do not assume your
+   laptop's IP covers Render. Resolve DNS/TLS, credentials, or access-list errors
+   before proceeding; do not print the URI to diagnose them.
+
+3. **Choose final hostnames and stage values.** Assign the intended Vercel project
+   name/custom frontend domain and Render API name/custom domain. Set the exact
+   reciprocal URLs from the matrix. Reserved URLs can be prepared before the
+   first app build; placeholder examples must not be left as real settings.
+   No platform domains are assumed by the committed configuration.
+
+4. **Commit/push to the existing repository** after tests and live gates pass.
+   No new repository, force push, or history rewrite is needed. Configuration
+   can be reviewed before any cloud resources are created.
+
+5. **Create the Render web service.** Import `render.yaml` as a Blueprint from
+   this repository (or enter equivalent native Node settings). Root directory:
+   `server`; build: `npm ci --omit=dev`; start: `npm start`; health path:
+   `/api/health/ready`. Supply all `sync: false` values privately in Render and
+   review the instance plan. Update `sync: false` values in the Render dashboard
+   for later changes; Blueprint sync does not keep prompting for them. Do not
+   override Render's PORT. After configuring Atlas egress access, manually deploy
+   and require a 200 readiness response before connecting frontend users.
+
+6. **Create the Vercel frontend project.** Import the same repository, set Root
+   Directory to **`client`**, Vite framework, Node **22.x**, build
+   `npm run build:production`, and output `dist`. The `client/vercel.json` file
+   must be inside the selected root. Add the actual `VITE_API_URL` to Production;
+   configure Preview separately. Build/deploy only after live dependency checks
+   pass. Direct reloads of `/agents`, `/conversations/:id`, and `/workflows/:id`
+   should return the SPA and resolve through React Router.
+
+7. **Verify the release end to end.** Check `/api/health` and `/api/health/ready`,
+   credentialed preflight from the exact frontend origin, registration/login,
+   reload restoring `/auth/me`, logout/replay rejection, owned agent CRUD,
+   template creation, a real Gemini exchange saved after reload, history actions,
+   connected workflow streaming/cancellation, search, and notification mutations.
+   Check a second user receives 404 for another user's IDs. In browser DevTools,
+   confirm cookie flags and delivery without copying token values into reports.
+   A successful OPTIONS request does not prove cookies work in the browser.
+
+8. **Operate and redeploy.** Keep JWT_SECRET stable; changing it ends sessions.
+   Run dependency audits when registry access is available, verify Atlas indexes,
+   backups and least-privilege access, and retain credential-safe logging. Manually
+   deploy Render after passing checks; Vercel Git deployments may rebuild on push.
+   Recheck cookies/CORS after any domain change. Free-instance cold starts,
+   multi-instance limiter behavior, production HTTPS/browser policies, and real
+   workload capacity require verification on the chosen hosting plan.
+
+Example syntax-only local production build (not a live endpoint):
+
+```bash
+VITE_API_URL=https://your-api.onrender.com/api npm run build:production --prefix client
+npm run test:splitting --prefix client
+```
+
+Deployment regression results in this session: **32 client tests, 10 SSR checks,
+73 server tests, isolated production authentication/CORS/proxy checks, regular and
+production-configured builds, and the 12-page split check passed**. The missing
+API URL production-build rejection was also checked. Vercel/Render cloud schema
+validation and deployment, HTTPS browser cookie delivery, live Atlas CRUD, and
+successful real Gemini generation remain unverified. No cloud accounts/resources
+were changed, and local development stays on frontend 5174 / API 5001.
+
+References: [Vercel Vite SPA routing](https://vercel.com/docs/frameworks/frontend/vite),
+[Render Blueprint fields](https://render.com/docs/blueprint-spec),
+[Render readiness checks](https://render.com/docs/health-checks),
+[Render outbound IPs](https://render.com/docs/outbound-ip-addresses),
+[Atlas IP access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/),
+[cookie attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie),
+and [Express proxy trust](https://expressjs.com/en/guide/behind-proxies/).
+
+Deployment configuration delivery status: local JSON/YAML syntax and runtime
+metadata consistency checks passed, but cloud schema validation has not run.
+The commit attempt failed because `.git/index.lock` cannot be written on the
+read-only `.git` filesystem. The push attempt failed on GitHub DNS resolution.
+These deployment changes remain uncommitted in the working tree; release is
+blocked until repository access and both live dependency checks succeed.

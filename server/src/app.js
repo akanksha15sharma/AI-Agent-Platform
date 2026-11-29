@@ -1,3 +1,4 @@
+import { env } from './config/env.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -8,6 +9,8 @@ import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
+// Render terminates HTTPS before forwarding to Node. Trust only the configured hops.
+app.set('trust proxy', env.trustProxyHops);
 
 app.use(helmet());
 app.use(cors(corsOptions));

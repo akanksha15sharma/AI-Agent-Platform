@@ -6,12 +6,14 @@
   "type": "module",
   "main": "src/index.js",
   "engines": {
-    "node": ">=20.6.0"
+    "node": "22.x"
   },
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node src/tests/run.js"
+    "test": "node src/tests/run.js",
+    "verify:live": "node scripts/verify-live.js",
+    "test:production": "node scripts/check-production-auth.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

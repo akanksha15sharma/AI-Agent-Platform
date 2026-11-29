@@ -18,3 +18,4 @@ await import('./search.test.js');
 await import('./notifications.test.js');
 
 await import('./http.test.js');
+await import('./deployment.test.js');
