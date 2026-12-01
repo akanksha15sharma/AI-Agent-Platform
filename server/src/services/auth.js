@@ -1,3 +1,4 @@
+import { createAccountDocument } from './accountWrites.js';
 import { createHash, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { env, isProduction } from '../config/env.js';
@@ -26,7 +27,7 @@ export async function startSession(user, res) {
     issuer: 'ai-agent-platform', audience: 'ai-agent-platform-web', expiresIn: SESSION_SECONDS,
   });
   const claims = verifyToken(token);
-  await Session.create({ _id: sessionId(jti), user: user._id, authVersion: user.authVersion ?? 0, expiresAt: new Date(claims.exp * 1000) });
+  await createAccountDocument(Session, { _id: sessionId(jti), user: user._id, authVersion: user.authVersion ?? 0, expiresAt: new Date(claims.exp * 1000) });
   res.cookie(COOKIE_NAME, token, { ...cookieOptions, maxAge: SESSION_SECONDS * 1000 });
 }
 

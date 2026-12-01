@@ -33,6 +33,8 @@ export default function AuthPage({ register = false }) {
     <h1 className="mb-6 text-2xl font-semibold">{register ? 'Create your account' : 'Sign in'}</h1>
     {!register && location.state?.passwordChanged && <p role="status" className="mb-4 rounded-xl bg-success-soft p-4 text-sm text-success">Password updated. Your previous sessions have ended. Sign in with your new password.</p>}
     {!register && location.state?.passwordChangeExpired && <p role="alert" className="mb-4 text-sm text-danger">Your session has ended. Sign in again before changing your password.</p>}
+    {register && location.state?.accountDeleted && <p role="status" className="mb-4 rounded-xl bg-success-soft p-4 text-sm text-success">Your account and associated data have been deleted. You can create a new account below.</p>}
+    {!register && location.state?.accountDeletionExpired && <p role="alert" className="mb-4 text-sm text-danger">Your session or credentials changed. Sign in again before deleting your account.</p>}
     {sessionError && <div role="alert" className="mb-4 text-danger"><p>{sessionError}</p><Button variant="ghost" onClick={restore}>Retry session check</Button></div>}
     <form onSubmit={submit} aria-busy={pending} className="space-y-5">
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}

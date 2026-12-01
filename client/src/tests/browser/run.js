@@ -11,6 +11,7 @@ await build({ root, configFile: resolve(root, 'vite.config.js'), base: './', log
 const pages = ['/', '/agents', '/agents/new', '/agents/507f1f77bcf86cd799439011/edit', '/agents/507f1f77bcf86cd799439011', '/explore', '/chat-history', '/conversations/507f1f77bcf86cd799439012', '/workflows', '/workflows/new', '/workflows/507f1f77bcf86cd799439013', '/settings', '/login', '/register', '/forgot-password', '/reset-password', '/reset-password#token=' + 'a'.repeat(64), '/missing-page', '/ui-components'];
 const cases = pages.flatMap((page) => ['light', 'dark'].map((theme) => ({ page, theme, width: theme === 'dark' ? 390 : 1280 })));
 cases.push({ page: '/agents', theme: 'light', width: 320 }, { page: '/agents/new', theme: 'dark', width: 768 }, { page: '/agents', theme: 'dark', width: 390, state: 'empty' }, { page: '/agents', theme: 'light', width: 390, state: 'error' }, { page: '/agents', theme: 'dark', width: 390, state: 'loading' });
+cases.push({ page: '/settings', theme: 'light', width: 1280, scenario: 'delete-account' }, { page: '/settings', theme: 'dark', width: 390, scenario: 'delete-account' });
 const selectedPages = new Set(process.argv.slice(2));
 let failed = 0;
 const results = [];

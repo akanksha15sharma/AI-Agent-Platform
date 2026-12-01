@@ -1,3 +1,4 @@
+import { createAccountDocument } from '../services/accountWrites.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -37,7 +38,7 @@ router.post('/', async (req, res) => {
   const agent = await Agent.findOne({ _id: req.body.agentId, owner: req.user._id });
   if (!agent) throw new HttpError(404, 'Agent not found.');
   const title = req.body.title === undefined ? 'New conversation' : validateTitle(req.body.title);
-  const conversation = await Conversation.create({ owner: req.user._id, agent: agent._id, agentName: agent.name, title });
+  const conversation = await createAccountDocument(Conversation, { owner: req.user._id, agent: agent._id, agentName: agent.name, title });
   res.status(201).json(conversation);
 });
 router.get('/:id', async (req, res) => {

@@ -1,3 +1,4 @@
+import { createAccountDocument } from '../services/accountWrites.js';
 import { randomUUID } from 'node:crypto';
 import { workflowCompletedNotification, executionFailedNotification } from '../services/notifications.js';
 import { Router } from 'express';
@@ -19,7 +20,7 @@ router.get('/', async (req, res) => res.json(await Workflow.find({ owner: req.us
 router.post('/', async (req, res) => {
   const data = validateWorkflow(req.body);
   await ownedWorkflowAgents(data.steps, req.user._id);
-  res.status(201).json(await Workflow.create({ ...data, owner: req.user._id }));
+  res.status(201).json(await createAccountDocument(Workflow, { ...data, owner: req.user._id }));
 });
 router.get('/:id', async (req, res) => {
   const row = await Workflow.findOne({ _id: req.params.id, owner: req.user._id });

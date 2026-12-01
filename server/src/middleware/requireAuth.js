@@ -19,8 +19,8 @@ export async function requireAuth(req, res, next) {
     return next(new HttpError(401, 'Please sign in to continue.'));
   }
   const [session, user] = await Promise.all([
-    Session.findOne({ _id: sessionId(claims.jti), user: claims.sub, expiresAt: { $gt: new Date() } }),
-    User.findById(claims.sub),
+    Session.findOne({ _id: sessionId(claims.jti), user: claims.sub, expiresAt: { $gt: new Date() } }, null, { readPreference: 'primary' }),
+    User.findById(claims.sub, null, { readPreference: 'primary' }),
   ]);
   if (!session || !user || (claims.v ?? 0) !== (user.authVersion ?? 0) || (session.authVersion ?? 0) !== (user.authVersion ?? 0)) {
     clearSessionCookie(res);

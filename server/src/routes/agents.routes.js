@@ -1,3 +1,4 @@
+import { createAccountDocument } from '../services/accountWrites.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { databaseReady } from '../middleware/databaseReady.js';
@@ -20,7 +21,7 @@ router.get('/', async (req, res) => {
   res.json(rows.map(({ _id, __v, ...agent }) => ({ ...agent, id: String(_id) })));
 });
 router.post('/', async (req, res) => {
-  const agent = await Agent.create({ ...validateAgent(req.body), owner: req.user._id });
+  const agent = await createAccountDocument(Agent, { ...validateAgent(req.body), owner: req.user._id });
   await agentCreatedNotification(req.user._id, agent);
   res.status(201).json(agent);
 });

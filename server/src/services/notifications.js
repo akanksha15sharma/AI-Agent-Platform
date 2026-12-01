@@ -1,3 +1,4 @@
+import { withActiveAccount } from './accountWrites.js';
 import Notification from '../models/Notification.js';
 
 // Primary work must not be retried merely because its notification failed to save.
@@ -5,7 +6,7 @@ import Notification from '../models/Notification.js';
 export async function recordNotification(owner, event) {
   try {
     await Notification.init();
-    await Notification.updateOne({ owner, eventKey: event.eventKey }, { $setOnInsert: { ...event, owner, readAt: null } }, { upsert: true, runValidators: true, maxTimeMS: 3000 });
+    await withActiveAccount(owner, (session) => Notification.updateOne({ owner, eventKey: event.eventKey }, { $setOnInsert: { ...event, owner, readAt: null } }, { session, upsert: true, runValidators: true, maxTimeMS: 3000 }));
     return true;
   } catch (error) {
     if (error.code === 11000) return true;

@@ -1701,3 +1701,186 @@ Profile editing delivery status: the commit attempt failed because `.git/index.l
 could not be created on the read-only `.git` filesystem. The push attempt failed
 because `github.com` could not resolve. Changes remain uncommitted in the working
 tree; no repository history was changed.
+
+### Delete Account — Settings Danger Zone
+
+Settings includes a Danger Zone that opens a labelled native confirmation dialog.
+The dialog requires the current password, the exact phrase **DELETE MY ACCOUNT**,
+and an explicit acknowledgement checkbox. The destructive action stays disabled
+until these are entered. Cancel receives initial focus; Cancel, Escape/backdrop
+closing and inputs are disabled while the request is pending. Cancelling/unmounting
+clears the dialog's password and confirmation state. Errors stay inline for
+correction; session/credential conflicts require signing in again.
+
+A successful, committed deletion clears the HTTP-only cookie and cached user,
+replaces the route with `/register`, and displays an account-deleted confirmation.
+No password, email or token is placed in navigation state. Opening the dialog or
+pressing Cancel makes no deletion request.
+
+#### API, authorization and password verification
+
+`DELETE /api/auth/account` accepts a JSON body:
+
+```json
+{
+  "currentPassword": "the-current-password",
+  "confirmation": "DELETE MY ACCOUNT",
+  "acknowledged": true,
+  "expectedUserId": "the-id-from-the-current-public-user"
+}
+```
+
+The target identity is **always derived from the authenticated session**. The
+expected ID is only a guard: it must match that identity and never selects a
+record to delete. This prevents a stale Settings tab from deleting a different
+account after shared browser cookies switch identities. Supplied owner/email/ID
+fields cannot target another user.
+
+Authentication reads users/sessions from the primary so replica lag cannot reuse
+a deleted account. The endpoint requires an active session, an exact trusted write Origin, valid
+confirmation/acknowledgement, and current-password verification using bcrypt.
+Passwords retain the login policy (1–72 UTF-8 bytes, no nulls, no trimming), which
+supports older accounts. Wrong passwords return a safe 400 without deleting data
+or ending the valid session. The endpoint has an independent **5 attempts per IP
+per 15 minutes** limiter with Retry-After on 429. Limits use the existing
+per-process store; multi-instance deployments need a shared limiter.
+
+#### Atomic cascade and in-flight writes
+
+After password verification, one MongoDB transaction does the following sequentially
+with the **same session**:
+
+1. Delete the User document, matching both its authenticated ID and verified
+   password hash. A concurrent password change or deletion yields a conflict
+   before associated records are touched.
+2. Delete Agents, Conversations (including messages and leases), Workflows and
+   Notifications whose `owner` is that user ID.
+3. Delete every Session whose `user` is that ID, then commit.
+
+Deleting the User also removes its avatar bytes/version and reset-token fields.
+Other users' records and ownerless legacy records are not deleted. The server
+returns **204 only after transaction completion** and then clears the cookie.
+Failure aborts the transaction rather than reporting partial cleanup as success.
+The active database account/data deletion has no application undo operation.
+Backup retention and records already held by third-party providers are outside
+this active-collection cascade.
+
+Simply wrapping the deletes is insufficient if an already-authenticated request
+can create a new record after the transaction's snapshot. New Agent, Conversation,
+Workflow, Session and notification-upsert writes therefore pass through a shared
+account-write guard. On transaction-capable databases it first increments a private
+`User.accountWriteVersion`, then performs the creation in the same transaction.
+Deletion and creation consequently contend on the same User document: creation
+committed first is included in the deletion's fresh snapshot/retry, while deletion
+committed first makes stale creation fail because the User no longer exists.
+Notification failures retain their existing non-fatal behavior and cannot leave
+late notifications for deleted users. Updates without upsert cannot recreate
+already-deleted resource documents.
+
+Owned collections/indexes are initialized before their first guarded create,
+outside the transaction. The guard uses explicit sessions and sequential operations; it does not keep a
+transaction open during bcrypt work, email delivery or Gemini generation. Normal
+profile/credential contracts and resource ownership remain intact. Creating owned
+records now incurs a short account write and transaction on Atlas; this is a
+consistency tradeoff and serializes creation for the same account, not all accounts.
+Already-running external AI calls may finish, but deleted conversation updates
+cannot save and subsequent workflow steps fail existing session/account checks.
+
+#### Database support and local development
+
+MongoDB transactions require a replica set or supported sharded deployment.
+Atlas is the intended deployment target. The server checks/caches topology support
+per connection using a bounded `hello` command. On a standalone local MongoDB,
+existing login/CRUD creation still works, but account deletion returns **503 before
+any cascade** with instructions to use Atlas or a replica set. It never silently
+falls back to sequential non-transactional deletion. Restart the backend after
+changing database topology/configuration.
+
+`accountWriteVersion` is private, defaults to 0 for existing users, and is excluded
+from normal queries/serialization. No new collection, external service, dependency,
+secret or destructive migration is required. For production, ensure transaction
+permissions and existing indexes/collections are ready. Very large accounts can
+exceed transaction limits; failures must be investigated and retried safely or
+handled by a separately designed durable deletion job, not a partial-delete
+fallback. A lost HTTP response can occur after commit; the UI does not claim
+success without acknowledgement or automatically repeat a destructive request.
+
+#### Changed files
+
+| Files | Responsibility |
+| --- | --- |
+| `client/src/features/settings/DeleteAccountSection.jsx` | Danger Zone, dialog, password/phrase/checkbox, pending/errors and registration redirect |
+| `client/src/features/settings/deleteAccountLogic.js` | Frontend password/explicit-confirmation validation |
+| `client/src/pages/SettingsPage.jsx`, `AuthPage.jsx` | Settings integration and registration/expired-session feedback |
+| `server/src/validation/deleteAccount.js`, `routes/auth.routes.js` | Server validation, authenticated/rate-limited endpoint and password check |
+| `server/src/services/deleteAccount.js` | Atomic six-collection deletion scoped to the authenticated account |
+| `server/src/services/accountWrites.js`, `models/User.js` | Transaction capability detection and private account-write guard |
+| Agent/conversation/workflow creation routes, `services/auth.js`, `services/notifications.js` | Prevent stale creations, new sessions and late notification upserts after deletion |
+| Client/server deletion tests, DB/production-auth test doubles, SSR/browser fixtures | Confirmation, ownership, rollback, session revocation, races and UI checks |
+
+#### Workflow for interview preparation
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Settings as Settings Danger Zone
+    participant API as Express auth API
+    participant DB as MongoDB transaction
+    User->>Settings: Open Delete Account
+    Settings-->>User: Irreversible-data warning; Cancel initially focused
+    User->>Settings: Current password + typed phrase + acknowledgement
+    Settings->>API: DELETE /auth/account with cookie and expected user ID
+    API->>API: Origin, session, rate limit and confirmation checks
+    API->>API: Verify current password with bcrypt
+    alt Invalid credentials or confirmation
+      API-->>Settings: Error; no deletion
+    else Verified
+      API->>DB: Begin transaction; delete User by ID + verified hash
+      API->>DB: Delete owned agents, conversations, workflows, notifications
+      API->>DB: Delete user sessions
+      alt Any operation fails
+        DB-->>API: Abort / roll back
+        API-->>Settings: Safe error; no success redirect
+      else Commit succeeds
+        DB-->>API: Confirm commit
+        API-->>Settings: Clear cookie; 204
+        Settings->>Settings: Clear cached user and dialog state
+        Settings-->>User: Registration page with deletion confirmation
+      end
+    end
+```
+
+The important security distinctions are **intent confirmation** (typed phrase and
+checkbox), **reauthentication** (current password), **authorization** (session-derived
+owner plus stale-identity guard), and **atomicity** (one commit/rollback). The shared
+User write closes the gap between deletion and other requests creating new data.
+See [Mongoose transaction guidance](https://mongoosejs.com/docs/transactions.html)
+and [MongoDB transaction write-conflict behavior](https://www.mongodb.com/docs/manual/core/transactions-production-consideration/).
+
+Verification uses synthetic accounts and database test doubles; no real account
+was deleted. Backend tests cover a full owned-data cascade, other/legacy data
+preservation, old-cookie replay, re-registration with a fresh identity, wrong
+password, missing confirmation, stale account IDs, password-change conflicts,
+concurrent deletion, failed-cascade rollback, stale creation/session/notification
+attempts, rate limits, topology errors, standalone refusal and a real Express
+DELETE JSON/cookie journey. The transaction mock serializes writes and restores
+snapshots on error; it is not proof of actual Atlas isolation or write-conflict
+retry behavior.
+
+SSR checks cover the Danger Zone, dialog labelling, required controls and initially
+disabled destructive action. Browser fixtures cover focus/cancel, pending close
+protection, wrong-password feedback, clearing cancelled inputs and the registration
+redirect. Chrome launch is blocked here by EPERM, so none of those interactive
+scenarios passed. Live Atlas cascade/rollback/concurrency testing and production
+browser cookies still need verification in a staging environment using disposable
+accounts before release.
+
+Delete Account verification result: **39 client tests, 24 SSR render checks,
+112 server tests, production authentication checks, the production bundle build,
+14-page route splitting and diff checks passed**. Browser execution and real
+Atlas transaction/cascade verification remain unverified as described above.
+
+Delete Account delivery status: the commit attempt failed because `.git/index.lock`
+cannot be created on the read-only `.git` filesystem. The push attempt failed
+because `github.com` could not resolve. Changes remain uncommitted in the working
+tree; no repository history was changed.

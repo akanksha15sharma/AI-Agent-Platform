@@ -25,3 +25,4 @@ await import('./deployment.test.js');
 await import('./passwordRecovery.test.js');
 await import('./changePassword.test.js');
 await import('./profile.test.js');
+await import('./deleteAccount.test.js');

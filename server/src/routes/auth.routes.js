@@ -1,3 +1,5 @@
+import { deleteAccount } from '../services/deleteAccount.js';
+import { validateAccountDeletion } from '../validation/deleteAccount.js';
 import { randomUUID } from 'node:crypto';
 import { validateProfile } from '../validation/profile.js';
 import { RECOVERY_MESSAGE, createResetToken, resetTokenHash, sendPasswordResetEmail, recoveryEmailConfigured } from '../services/passwordRecovery.js';
@@ -15,6 +17,7 @@ import { HttpError } from '../utils/HttpError.js';
 const router = Router();
 const limit = createAuthRateLimit();
 const recoveryLimit = createAuthRateLimit({ limit: 5 });
+const deleteLimit = createAuthRateLimit({ limit: 5 });
 const profileLimit = createAuthRateLimit({ limit: 20 });
 const changeLimit = createAuthRateLimit({ limit: 5 });
 const resetLimit = createAuthRateLimit({ limit: 10 });
@@ -118,6 +121,16 @@ router.get('/profile-picture', databaseReady, requireAuth, async (req, res) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   // Images are private and tied to the authenticated user, never public URLs.
   res.end(user.avatarData);
+});
+router.delete('/account', databaseReady, requireAuth, deleteLimit, async (req, res) => {
+  const password = validateAccountDeletion(req.body, req.user._id);
+  const user = await User.findOne({ _id: req.user._id }).select('+passwordHash');
+  if (!user) { clearSessionCookie(res); throw new HttpError(401, 'Your session has ended. Sign in again.'); }
+  if (!await bcrypt.compare(password, user.passwordHash)) throw new HttpError(400, 'Current password is incorrect.');
+  await deleteAccount(user);
+  // Only a committed transaction is reported as success or clears the cookie.
+  clearSessionCookie(res);
+  res.status(204).end();
 });
 router.get('/me', databaseReady, requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
 router.post('/logout', databaseReady, requireAuth, async (req, res) => {

@@ -1,3 +1,4 @@
+import DeleteAccountSection, { DeleteAccountDialog } from '../../features/settings/DeleteAccountSection';
 import ProfileForm from '../../features/settings/ProfileForm';
 import Avatar from '../../components/ui/Avatar';
 import ChangePasswordForm from '../../features/settings/ChangePasswordForm';
@@ -60,5 +61,10 @@ export function renderChecks() {
   check('legacy/no-picture avatars fall back to initials', initials.includes('AE') && !initials.includes('<img'));
   const picture = html(<Avatar name="Alex Example" avatarVersion="test-version" />);
   check('saved avatars use credentialed image loading and a versioned private API URL', picture.includes('/auth/profile-picture?v=test-version') && picture.toLowerCase().includes('crossorigin="use-credentials"') && picture.includes('alt=""'));
+  const dangerZone = html(<DeleteAccountSection />);
+  check('settings danger zone warns about permanent deletion without exposing a password form before opening', dangerZone.includes('Danger Zone') && dangerZone.includes('cannot be undone') && dangerZone.includes('Delete account') && !dangerZone.includes('type="password"'));
+  const deleteDialog = html(<DeleteAccountDialog onClose={() => {}} />);
+  check('account deletion dialog requires password, typed phrase and labelled acknowledgement', deleteDialog.includes('Permanently delete account?') && deleteDialog.includes('autoComplete="current-password"') && deleteDialog.includes('name="confirmation"') && deleteDialog.includes('DELETE MY ACCOUNT') && deleteDialog.includes('name="acknowledged"') && deleteDialog.includes('type="checkbox"') && deleteDialog.includes('aria-labelledby='));
+  check('account deletion initially disables its destructive submit and offers cancellation', deleteDialog.includes('Permanently delete my account') && deleteDialog.includes('bg-danger') && deleteDialog.includes('disabled=""') && deleteDialog.includes('Cancel'));
   return checks;
 }

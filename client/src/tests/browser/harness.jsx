@@ -48,6 +48,13 @@ window.fetch = async (url, options = {}) => {
   const path = new URL(String(url), 'http://localhost:5001').pathname.replace(/^\/api/, '');
   const body = options.body ? JSON.parse(options.body) : {};
   if (path === '/auth/me') return json(['/login', '/register'].includes(page) ? { message: 'Sign in' } : { user }, ['/login', '/register'].includes(page) ? 401 : 200);
+  if (path === '/auth/account' && options.method === 'DELETE') {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (body.currentPassword !== 'synthetic-current-password') return json({ message: 'Current password is incorrect.' }, 400);
+    if (body.expectedUserId !== user?.id) return json({ message: 'Your signed-in account changed.' }, 409);
+    if (body.confirmation !== 'DELETE MY ACCOUNT' || body.acknowledged !== true) return json({ message: 'Confirm permanent deletion.' }, 400);
+    user = null; return new Response(null, { status: 204 });
+  }
   if (path === '/auth/profile') {
     await new Promise((resolve) => setTimeout(resolve, 120));
     user = { ...user, name: body.name, avatarVersion: Object.hasOwn(body, 'avatar') ? (body.avatar === null ? null : crypto.randomUUID()) : user.avatarVersion };
@@ -159,7 +166,7 @@ async function verify() {
     const invalid = document.querySelector('[aria-invalid="true"]');
     check('field error connected', invalid && document.getElementById(invalid.getAttribute('aria-describedby'))?.textContent === 'Explain the error');
   }
-  if (page === '/settings') {
+  if (page === '/settings' && params.get('scenario') !== 'delete-account') {
     let profileForm = document.querySelector('input[name="name"]').form;
     fill(profileForm.querySelector('input[name="name"]'), 'Updated Profile'); await wait();
     const raw = Uint8Array.from(atob(profileFixturePng.split(',')[1]), (character) => character.charCodeAt(0));
@@ -200,6 +207,29 @@ async function verify() {
     form.requestSubmit(); await wait(180);
     check('successful password change returns to sign-in with confirmation', document.querySelector('[data-current-path]').getAttribute('data-current-path') === '/login' && document.querySelector('[role="status"]')?.textContent.includes('Password updated'));
     check('sign-in password is cleared after changing credentials', document.querySelector('input[name="password"]')?.value === '');
+  }
+  if (page === '/settings' && params.get('scenario') === 'delete-account') {
+    const trigger = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Delete account');
+    trigger.focus(); trigger.click(); await wait();
+    let dialog = document.querySelector('dialog[open]');
+    check('deletion starts with cancellation focused and destructive action disabled', dialog?.contains(document.activeElement) && document.activeElement.textContent === 'Cancel' && dialog.querySelector('button[type="submit"]').disabled);
+    fill(dialog.querySelector('input[name="currentPassword"]'), 'incorrect-password');
+    fill(dialog.querySelector('input[name="confirmation"]'), 'DELETE MY ACCOUNT');
+    dialog.querySelector('input[name="acknowledged"]').click(); await wait();
+    dialog.querySelector('form').requestSubmit(); await wait(20);
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true })); await wait(20);
+    check('deletion stays open and busy while request is pending', Boolean(document.querySelector('dialog[open]')) && dialog.querySelector('form').getAttribute('aria-busy') === 'true');
+    await wait(180);
+    check('wrong password keeps account and shows an inline error', dialog.querySelector('[role="alert"]')?.textContent.includes('Current password is incorrect') && document.querySelector('[data-profile-name]').getAttribute('data-profile-name') === 'Demo User');
+    [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Cancel').click(); await wait();
+    check('cancel closes deletion dialog', !document.querySelector('dialog[open]'));
+    trigger.click(); await wait(); dialog = document.querySelector('dialog[open]');
+    check('reopening deletion clears password and confirmation', dialog.querySelector('input[name="currentPassword"]').value === '' && dialog.querySelector('input[name="confirmation"]').value === '' && !dialog.querySelector('input[name="acknowledged"]').checked);
+    fill(dialog.querySelector('input[name="currentPassword"]'), 'synthetic-current-password');
+    fill(dialog.querySelector('input[name="confirmation"]'), 'DELETE MY ACCOUNT');
+    dialog.querySelector('input[name="acknowledged"]').click(); await wait();
+    dialog.querySelector('form').requestSubmit(); await wait(180);
+    check('deletion clears identity and redirects to registration with success message', document.querySelector('[data-current-path]').getAttribute('data-current-path') === '/register' && document.querySelector('[data-profile-name]').getAttribute('data-profile-name') === '' && document.querySelector('[role="status"]')?.textContent.includes('associated data have been deleted'));
   }
   const output = document.createElement('pre'); output.id = 'ui-test-results'; output.hidden = true; output.textContent = JSON.stringify(checks); document.body.append(output);
 }

@@ -40,7 +40,8 @@ export const agentInput = { name: 'Assistant', description: 'Helps users', instr
 
 export function mockDatabase(t) {
   const users = new Map(), sessions = new Map(), agents = new Map(), conversations = new Map(), workflows = new Map(), notifications = new Map();
-  const originalState = mongoose.connection.readyState;
+  const originalState = mongoose.connection.readyState, originalDb = mongoose.connection.db;
+  mongoose.connection.db = { command: async () => ({ setName: 'mock-replica-set', ok: 1 }) };
   mongoose.connection.readyState = 1;
   const restores = [];
   function stub(model, key, value) { const original = model[key]; model[key] = value; restores.push(() => { model[key] = original; }); }
@@ -78,7 +79,7 @@ export function mockDatabase(t) {
     return userCopy(row);
   }
   stub(User, 'findOneAndUpdate', updateUser);
-  stub(User, 'updateOne', updateUser);
+  stub(User, 'updateOne', async (filter, update, options) => ({ matchedCount: await updateUser(filter, update, options) ? 1 : 0 }));
   stub(Session, 'deleteMany', async (filter) => {
     let deletedCount = 0;
     for (const [id, row] of sessions) if (recoveryMatches(row, filter)) { sessions.delete(id); deletedCount++; }
@@ -189,6 +190,39 @@ export function mockDatabase(t) {
     const row = [...notifications.values()].find((item) => matches(item, filter));
     if (!row) return null; notifications.delete(row.id); return notificationCopy(row);
   });
-  t.after(() => { restores.reverse().forEach((restore) => restore()); mongoose.connection.readyState = originalState; });
+  const collections = [[User, users], [Agent, agents], [Conversation, conversations], [Workflow, workflows], [Notification, notifications], [Session, sessions]];
+  stub(User, 'deleteOne', async (filter) => {
+    const row = [...users.values()].find((item) => recoveryMatches(item, filter));
+    if (!row) return { deletedCount: 0 };
+    users.delete(row.id); return { deletedCount: 1 };
+  });
+  for (const [Model, rows] of collections.slice(1, 5)) stub(Model, 'deleteMany', async (filter) => {
+    let deletedCount = 0;
+    for (const [id, row] of rows) if (recoveryMatches(row, filter)) { rows.delete(id); deletedCount++; }
+    return { deletedCount };
+  });
+  for (const Model of [Agent, Conversation, Workflow, Session]) {
+    stub(Model, 'init', async () => Model);
+    const create = Model.create;
+    stub(Model, 'create', async (values, options) => {
+      if (!Array.isArray(values)) return create(values);
+      if (options?.session !== null && !options?.session?.active) throw new Error('Creation must use the active transaction session');
+      const result = []; for (const value of values) result.push(await create(value));
+      return result;
+    });
+  }
+  // A serial snapshot/rollback test double, not a real MongoDB transaction test.
+  let transactionTail = Promise.resolve();
+  stub(mongoose.connection, 'transaction', (work) => {
+    const task = transactionTail.then(async () => {
+      const snapshots = collections.map(([Model, rows]) => [...rows].map(([id, row]) => [id, new Model(row.toObject())]));
+      const session = { active: true };
+      try { return await work(session); }
+      catch (error) { collections.forEach(([, rows], index) => { rows.clear(); for (const [id, row] of snapshots[index]) rows.set(id, row); }); throw error; }
+      finally { session.active = false; }
+    });
+    transactionTail = task.catch(() => {}); return task;
+  });
+  t.after(() => { restores.reverse().forEach((restore) => restore()); mongoose.connection.readyState = originalState; mongoose.connection.db = originalDb; });
   return { users, sessions, agents, conversations, workflows, notifications, stubModel: stub };
 }
