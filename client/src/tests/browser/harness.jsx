@@ -1,3 +1,4 @@
+import { png as profileFixturePng } from '../../../../server/src/tests/profileFixtures.js';
 import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
 import ResetPasswordPage from '../../pages/ResetPasswordPage';
 // Browser-only regression fixture. No production code imports this file.
@@ -7,7 +8,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import '../../index.css';
 import { ThemeProvider } from '../../theme/ThemeProvider';
 import { ToastProvider } from '../../components/feedback/ToastProvider';
-import { AuthProvider } from '../../auth/AuthContext';
+import { AuthProvider, useAuth } from '../../auth/AuthContext';
 import ProtectedRoute from '../../auth/ProtectedRoute';
 import DashboardLayout from '../../layouts/DashboardLayout';
 import DashboardPage from '../../pages/DashboardPage';
@@ -41,12 +42,17 @@ const agents = [
 const conversation = { id: cId, agent: aId, agentName: agents[0].name, title: 'Launch notes', revision: 1, updatedAt: '2026-11-28T10:00:00Z', messages: [{ role: 'user', content: 'Help me plan a product launch.', requestId: 'r' }, { role: 'assistant', content: 'Start with the audience, a clear value proposition, and a measurable launch goal.', requestId: 'r' }] };
 const workflow = { id: wId, name: 'Research and write', description: 'A connected chain of private agents.', revision: 0, steps: [{ id: 'a', agentId: agents[1].id }, { id: 'b', agentId: aId }], connections: [{ from: 'a', to: 'b' }] };
 let notifications = [{ id: 'n1', type: 'agent_created', title: 'Agent created', message: 'Your writing assistant is ready.', readAt: null, href: `/agents/${aId}`, createdAt: '2026-11-28T10:00:00Z' }];
-const user = { id: 'u1', name: 'Demo User', email: 'demo@example.test' };
+let user = { id: 'u1', name: 'Demo User', email: 'demo@example.test', avatarVersion: null };
 const json = (value, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } }));
 window.fetch = async (url, options = {}) => {
   const path = new URL(String(url), 'http://localhost:5001').pathname.replace(/^\/api/, '');
   const body = options.body ? JSON.parse(options.body) : {};
   if (path === '/auth/me') return json(['/login', '/register'].includes(page) ? { message: 'Sign in' } : { user }, ['/login', '/register'].includes(page) ? 401 : 200);
+  if (path === '/auth/profile') {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    user = { ...user, name: body.name, avatarVersion: Object.hasOwn(body, 'avatar') ? (body.avatar === null ? null : crypto.randomUUID()) : user.avatarVersion };
+    return json({ user });
+  }
   if (path === '/auth/change-password') {
     await new Promise((resolve) => setTimeout(resolve, 120));
     if (body.currentPassword !== 'synthetic-current-password') return json({ message: 'Current password is incorrect.' }, 400);
@@ -70,12 +76,13 @@ window.fetch = async (url, options = {}) => {
   if (path === '/dashboard') return json({ generatedAt: '2026-11-28T10:00:00Z', stats: { totalAgents: 3, activeAgents: 2, totalConversations: 1, totalMessages: 2, userMessages: 1, assistantMessages: 1 }, recentAgents: agents, recentActivity: [{ id: 'e1', type: 'reply', agent: agents[0].name, subject: 'Launch notes', message: 'saved an AI reply', occurredAt: '2026-11-28T10:00:00Z', href: `/conversations/${cId}` }], usage: Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(i + 15).padStart(2, '0')}`, userMessages: i % 3, assistantMessages: i % 3, totalMessages: (i % 3) * 2, conversations: i % 5 === 0 ? 1 : 0 })) });
   return json({ message: 'Unknown test request' }, 404);
 };
+function ProfileProbe() { const { user } = useAuth(); return <span hidden data-profile-name={user?.name || ''} data-avatar-version={user?.avatarVersion || ''} />; }
 function LocationProbe() { const location = useLocation(); return <span hidden data-current-path={location.pathname} data-current-hash={location.hash} />; }
 function Controls() {
   const [open, setOpen] = useState(false);
   return <div className="space-y-5"><h1>Component checks</h1><Button to="/agents" disabled data-testid="disabled-link">Disabled navigation</Button><Button onClick={() => setOpen(true)}>Open confirmation</Button><Button onClick={() => showToast('Preferences saved')}>Show toast</Button><FormField label="Test field" error="Explain the error"><input /></FormField><ConfirmDialog open={open} title="Test confirmation" description="No data is changed." onClose={() => setOpen(false)} onConfirm={() => setOpen(false)} /></div>;
 }
-createRoot(document.getElementById('root')).render(<StrictMode><ThemeProvider><ToastProvider><AuthProvider><MemoryRouter initialEntries={[page]}><LocationProbe /><Routes><Route path="/forgot-password" element={<ForgotPasswordPage />} /><Route path="/reset-password" element={<ResetPasswordPage />} /><Route path="/login" element={<AuthPage />} /><Route path="/register" element={<AuthPage register />} /><Route element={<ProtectedRoute />}><Route element={<DashboardLayout />}><Route index element={<DashboardPage />} /><Route path="agents" element={<AgentsPage />} /><Route path="agents/new" element={<AgentEditorPage />} /><Route path="agents/:agentId" element={<AgentDetailPage />} /><Route path="agents/:agentId/edit" element={<AgentEditorPage />} /><Route path="explore" element={<TemplateMarketplacePage />} /><Route path="chat-history" element={<ChatHistoryPage />} /><Route path="conversations/:conversationId" element={<ConversationPage />} /><Route path="workflows" element={<WorkflowsPage />} /><Route path="workflows/new" element={<WorkflowEditorPage />} /><Route path="workflows/:workflowId" element={<WorkflowEditorPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="ui-components" element={<Controls />} /><Route path="*" element={<NotFoundPage />} /></Route></Route></Routes></MemoryRouter></AuthProvider></ToastProvider></ThemeProvider></StrictMode>);
+createRoot(document.getElementById('root')).render(<StrictMode><ThemeProvider><ToastProvider><AuthProvider><ProfileProbe /><MemoryRouter initialEntries={[page]}><LocationProbe /><Routes><Route path="/forgot-password" element={<ForgotPasswordPage />} /><Route path="/reset-password" element={<ResetPasswordPage />} /><Route path="/login" element={<AuthPage />} /><Route path="/register" element={<AuthPage register />} /><Route element={<ProtectedRoute />}><Route element={<DashboardLayout />}><Route index element={<DashboardPage />} /><Route path="agents" element={<AgentsPage />} /><Route path="agents/new" element={<AgentEditorPage />} /><Route path="agents/:agentId" element={<AgentDetailPage />} /><Route path="agents/:agentId/edit" element={<AgentEditorPage />} /><Route path="explore" element={<TemplateMarketplacePage />} /><Route path="chat-history" element={<ChatHistoryPage />} /><Route path="conversations/:conversationId" element={<ConversationPage />} /><Route path="workflows" element={<WorkflowsPage />} /><Route path="workflows/new" element={<WorkflowEditorPage />} /><Route path="workflows/:workflowId" element={<WorkflowEditorPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="ui-components" element={<Controls />} /><Route path="*" element={<NotFoundPage />} /></Route></Route></Routes></MemoryRouter></AuthProvider></ToastProvider></ThemeProvider></StrictMode>);
 
 const wait = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 const checks = [];
@@ -153,6 +160,26 @@ async function verify() {
     check('field error connected', invalid && document.getElementById(invalid.getAttribute('aria-describedby'))?.textContent === 'Explain the error');
   }
   if (page === '/settings') {
+    let profileForm = document.querySelector('input[name="name"]').form;
+    fill(profileForm.querySelector('input[name="name"]'), 'Updated Profile'); await wait();
+    const raw = Uint8Array.from(atob(profileFixturePng.split(',')[1]), (character) => character.charCodeAt(0));
+    const transfer = new DataTransfer(); transfer.items.add(new File([raw], 'profile.png', { type: 'image/png' }));
+    const fileInput = profileForm.querySelector('input[type="file"]'); fileInput.files = transfer.files;
+    fileInput.dispatchEvent(new Event('change', { bubbles: true })); await wait(180);
+    check('profile upload shows normalized preview', profileForm.querySelector('img')?.src.startsWith('data:image/png;base64,'));
+    profileForm.requestSubmit(); await wait(20);
+    check('profile save disables controls while pending', profileForm.getAttribute('aria-busy') === 'true' && profileForm.querySelector('button[type="submit"]').disabled);
+    await wait(180);
+    check('profile save updates shared name and picture version', document.querySelector('[data-profile-name]').getAttribute('data-profile-name') === 'Updated Profile' && Boolean(document.querySelector('[data-avatar-version]').getAttribute('data-avatar-version')));
+    check('navbar and sidebar reflect saved name', [...document.querySelectorAll('span')].filter((element) => element.textContent === 'Updated Profile').length >= 2);
+    document.querySelector('nav a[href="/"]').click(); await wait(180);
+    check('dashboard greeting uses edited profile', document.querySelector('h1')?.textContent.includes('Welcome back, Updated'));
+    document.querySelector('nav a[href="/settings"]').click(); await wait(180);
+    profileForm = document.querySelector('input[name="name"]').form;
+    [...profileForm.querySelectorAll('button')].find((button) => button.textContent === 'Remove picture').click(); await wait();
+    profileForm.requestSubmit(); await wait(180);
+    check('picture removal updates shared user and initials fallback', document.querySelector('[data-avatar-version]').getAttribute('data-avatar-version') === '' && !profileForm.querySelector('img'));
+
     for (const label of ['current password', 'new password', 'confirm password']) {
       const show = document.querySelector(`button[aria-label="Show ${label}"]`);
       const input = document.getElementById(show.getAttribute('aria-controls'));

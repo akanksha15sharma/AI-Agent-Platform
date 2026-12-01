@@ -1553,3 +1553,151 @@ Change Password delivery status: commit failed because `.git/index.lock` cannot
 be created on the read-only `.git` filesystem. Push failed because `github.com`
 could not resolve. The implementation remains uncommitted in the working tree;
 no repository history was changed.
+
+### Profile editing and private profile pictures
+
+Settings now has a **Your profile** form for name edits, image upload/preview and
+picture removal. Changes are staged locally until **Save profile**; Discard
+restores the saved values. The form supports busy image processing/saving states,
+inline validation/API errors and success messages. Email remains read-only.
+
+After a successful save, `AuthProvider.updateProfile` replaces the cached public
+user from the server response. The navbar/account menu, desktop/mobile sidebar,
+Settings and dashboard greeting/photo all consume that shared identity, so no
+page refresh or dashboard analytics refetch is needed. The update is guarded
+against late responses restoring an identity after logout or another login.
+Changes in other browser tabs/devices become visible on their next session
+restore/reload; this is not a cross-device real-time synchronization feature.
+
+#### Files and data contract
+
+| Files | Responsibility |
+| --- | --- |
+| `client/src/features/settings/ProfileForm.jsx` | Name/file inputs, preview, staged removal, save/discard and feedback |
+| `client/src/features/settings/profileLogic.js` | Name checks, file size/type checks, image decoding and center-cropped PNG generation |
+| `client/src/auth/AuthContext.jsx` | Authenticated profile save and shared canonical user update |
+| `client/src/components/ui/Avatar.jsx` | Saved/preview image rendering, versioned source, credentialed image request and initials fallback |
+| `SettingsPage.jsx`, `layout/UserMenu.jsx`, `layout/Sidebar.jsx`, `features/dashboard/WelcomeHeader.jsx` | Editor integration and current user name/picture consumers under `client/src` |
+| `server/src/models/User.js` | Private MongoDB image bytes and public avatar version metadata |
+| `server/src/routes/auth.routes.js` | Authenticated profile update and own-picture retrieval |
+| `server/src/validation/profile.js` | Allowlisted profile input, bounded PNG validation, metadata removal and re-encoding |
+| Client/server profile tests, render/browser fixtures and HTTP test helpers | Name/image validation, persistence contract, isolation, binary responses and UI checks |
+
+User documents add `avatarData` (MongoDB Buffer/BSON binary, excluded from default
+queries/serialization) and nullable `avatarVersion` (a new UUID on picture upload).
+`publicUser` now returns `{ id, name, email, avatarVersion }` without image bytes
+or credential fields. Ordinary auth checks and `/auth/me` do not load the image
+buffer. Older accounts default to no picture/initials; no destructive migration,
+new collection, external image host, disk storage, environment secret or dependency
+is required. Replacing/removing a picture updates the same User document, so there
+are no external orphaned files to clean up.
+
+| Endpoint | Request / response |
+| --- | --- |
+| `PATCH /api/auth/profile` | `{ name, avatar? }`; omit avatar to preserve it, pass a normalized PNG data URL to replace it, or `null` to remove it. Returns `{ user }` with canonical trimmed name and avatar version |
+| `GET /api/auth/profile-picture?v=version` | Returns the currently authenticated user's PNG bytes, or 404 if no picture. The version is a source-refresh marker, never an account ID or authorization token |
+
+Both routes require a current session and retain no-store protected responses.
+Updates require the existing exact trusted Origin, validate the name and image
+before writing, and derive the target ID from `req.user`, not request fields.
+Email, password, user IDs and other supplied fields cannot be mass-assigned. A
+credential-version filter prevents a save that races password reset/change from
+writing under a revoked session. Normal profile edits do not change passwords,
+credential versions or end other sessions. Updates use the existing IP limiter
+with a 20-attempt/15-minute per-process limit; use a shared limiter before running
+multiple backend instances.
+
+#### Picture processing and validation
+
+1. The browser accepts JPEG, PNG or WebP files up to **5 MB** and decoded images
+   up to **40 megapixels**. It center-crops a square, resizes to **256 × 256** using
+   canvas and generates a PNG preview. EXIF/source metadata is not copied. Decoded
+   image resources are closed on success/failure, and stale processing results
+   cannot replace a newer selection after discard/unmount.
+2. The JSON API accepts only the normalized `data:image/png;base64,...` payload,
+   capped at **300 KB decoded** before expensive image work. Direct API clients
+   should supply non-interlaced 8-bit RGB/RGBA PNGs no larger than 256 × 256.
+   Unsupported raw JPEG/WebP API payloads must be normalized first; the UI handles
+   this automatically.
+3. Backend validation checks canonical base64, PNG signature, chunk lengths/CRCs,
+   header dimensions/depth/color type, chunk structure and complete image data.
+   It rejects animation/unknown critical chunks, bounds zlib expansion to the
+   expected scanline length, checks row filter bytes and re-compresses the image
+   into a clean IHDR/IDAT/IEND PNG. Metadata and trailing compressed content are
+   not served verbatim. Validation occurs independently of browser MIME hints;
+   SVG, external image URLs, oversized dimensions, corrupt images and decompression
+   bombs are rejected. No remote URL is fetched for an avatar.
+4. MongoDB stores only the normalized PNG bytes. Serving fixes Content-Type to
+   `image/png`, retains no-store and nosniff, and enforces current-user ownership.
+   `Avatar` uses `crossOrigin="use-credentials"` so legitimate cross-origin image
+   requests follow credentialed CORS. Same-origin CORP remains in place to block
+   unsolicited cross-origin no-cors embedding. Image errors gracefully show initials.
+
+CORP governs no-cors requests, while the explicit image crossorigin attribute uses
+CORS; production CORS origins/cookie configuration must still be correct. See
+[MDN CORP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy)
+and [request modes](https://developer.mozilla.org/en-US/docs/Web/API/Request/mode).
+Actual cross-origin cookie/image delivery remains a live browser deployment check.
+
+#### Complete workflow for interviews
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Settings as React Profile form
+    participant API as Express auth API
+    participant DB as MongoDB User
+    participant Auth as Shared AuthContext
+    participant Views as Dashboard / Navbar / Sidebar
+    User->>Settings: Edit name, select picture, or remove picture
+    opt Image selected
+      Settings->>Settings: Validate file, crop/resize to PNG, preview
+    end
+    User->>Settings: Save profile
+    Settings->>API: PATCH /auth/profile with cookie
+    API->>API: Session, Origin, rate limit and input checks
+    opt New image present
+      API->>API: Validate bounded PNG; strip metadata; re-encode
+    end
+    API->>DB: Atomic own-user name/image update with credential-version guard
+    DB-->>API: Updated user metadata
+    API-->>Auth: Public user DTO; no binary/password fields
+    Auth->>Views: Replace shared user and rerender
+    Auth-->>Settings: Canonical values and success feedback
+    opt Picture exists
+      Views->>API: Credentialed GET /auth/profile-picture?v=newVersion
+      API->>DB: Select only authenticated user's image
+      API-->>Views: Private PNG bytes, no-store
+    end
+    Note over Views: No picture or failed load: initials fallback
+```
+
+The useful interview separation is: **draft form state** manages unsaved edits,
+**AuthContext** owns the saved identity shared across pages, and **MongoDB** owns
+persistence. The server response is the source of truth; failed saves preserve
+form edits without changing the shared profile. Image bytes stay outside the
+normal identity DTO, and a version marker changes image sources after replacement.
+This deliberately favors bounded, private MongoDB storage over an additional media
+service for tiny avatars; large media collections need separate storage/CDN and
+cache policy decisions.
+
+Checks passed: **38 client tests, 21 SSR render checks, 98 server tests**, isolated
+production authentication checks, the production bundle build and the 14-page
+split check. Tests cover name validation, file preparation/cropping/resource
+cleanup, actual PNG structure/CRC/expanded-size validation, metadata removal,
+name-only updates, replacement/removal, legacy defaults, login/me persistence,
+credential preservation, cross-user isolation, revoked-session races, throttling,
+safe write failures and real Express binary/CORS responses. Database operations
+in the passing tests are mocked, not a live Atlas integration.
+
+Browser fixtures cover selecting a real synthetic image, preview, pending save,
+shared name/version updates, dashboard greeting and removal alongside existing
+password checks. Their private image URLs do not stand in for a real backend
+image-service browser integration. Chrome cannot launch here (EPERM), so no browser
+scenario passed and actual native image decoding/cookie delivery, focus/responsive
+behavior and live Atlas writes remain unverified. No real user photos were used.
+
+Profile editing delivery status: the commit attempt failed because `.git/index.lock`
+could not be created on the read-only `.git` filesystem. The push attempt failed
+because `github.com` could not resolve. Changes remain uncommitted in the working
+tree; no repository history was changed.

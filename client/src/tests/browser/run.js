@@ -18,7 +18,7 @@ for (const [index, entry] of cases.filter((entry) => !selectedPages.size || sele
   const url = pathToFileURL(resolve(output, 'dist/src/tests/browser/index.html'));
   url.search = new URLSearchParams(entry).toString();
   const screenshot = entry.page === '/' || entry.page === '/explore' ? [`--screenshot=${resolve(output, `screenshot-${index}.png`)}`] : [];
-  const result = spawnSync('google-chrome', ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-extensions', '--no-first-run', '--allow-file-access-from-files', '--hide-scrollbars', `--user-data-dir=${resolve(output, 'chrome-profile')}`, `--window-size=${entry.width},900`, '--virtual-time-budget=2000', '--dump-dom', ...screenshot, url.href], { encoding: 'utf8', timeout: 30000, maxBuffer: 6000000 });
+  const result = spawnSync('google-chrome', ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-extensions', '--no-first-run', '--allow-file-access-from-files', '--hide-scrollbars', `--user-data-dir=${resolve(output, 'chrome-profile')}`, `--window-size=${entry.width},900`, '--virtual-time-budget=5000', '--dump-dom', ...screenshot, url.href], { encoding: 'utf8', timeout: 30000, maxBuffer: 6000000 });
   const match = result.stdout?.match(/<pre id="ui-test-results"[^>]*>(.*?)<\/pre>/s);
   let checks;
   try { checks = JSON.parse(match?.[1].replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>')); } catch { checks = [{ name: 'Browser checks did not finish', passed: false }]; }

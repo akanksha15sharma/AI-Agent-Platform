@@ -27,13 +27,26 @@ export function AuthProvider({ children }) {
     generation.current += 1;
     setState({ user, loading: false, error: null });
   }
+  async function updateProfile(values) {
+    const current = generation.current;
+    let result;
+    try { result = await request('/auth/profile', { method: 'PATCH', body: values }); }
+    catch (error) { if (error.status === 401 && generation.current === current) window.dispatchEvent(new Event('auth:expired')); throw error; }
+    if (!result?.user || typeof result.user.id !== 'string' || typeof result.user.name !== 'string' || typeof result.user.email !== 'string') throw new Error('The server returned an invalid profile. Refresh saved data before retrying.');
+    // A late save must never restore an identity after logout or another login.
+    if (generation.current === current) {
+      generation.current += 1;
+      setState((old) => old.user?.id === result.user.id ? { ...old, user: result.user } : old);
+    }
+    return result.user;
+  }
   async function logout() {
     try { await request('/auth/logout', { method: 'POST' }); }
     catch (error) { if (error.status !== 401) throw error; }
     generation.current += 1;
     setState({ user: null, loading: false, error: null });
   }
-  return <AuthContext.Provider value={{ ...state, authenticate, logout, restore }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ ...state, authenticate, logout, restore, updateProfile }}>{children}</AuthContext.Provider>;
 }
 
 export const useAuth = () => useContext(AuthContext);

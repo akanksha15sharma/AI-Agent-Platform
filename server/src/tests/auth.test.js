@@ -21,7 +21,7 @@ test('registration hashes passwords, cookies hold JWTs, /me restores identity, l
   const registered = await request('/auth/register', { method: 'POST', body: { ...credentials, email: ' ALICE@EXAMPLE.COM ', owner: 'ignored' } });
   assert.equal(registered.status, 201);
   assert.deepEqual(Object.keys(registered.body), ['user']);
-  assert.deepEqual(Object.keys(registered.body.user).sort(), ['email', 'id', 'name']);
+  assert.deepEqual(Object.keys(registered.body.user).sort(), ['avatarVersion', 'email', 'id', 'name']);
   const stored = db.users.get(registered.body.user.id);
   assert.notEqual(stored.passwordHash, credentials.password);
   assert.equal(bcrypt.getRounds(stored.passwordHash), 12);

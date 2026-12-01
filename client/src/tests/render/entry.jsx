@@ -1,3 +1,5 @@
+import ProfileForm from '../../features/settings/ProfileForm';
+import Avatar from '../../components/ui/Avatar';
 import ChangePasswordForm from '../../features/settings/ChangePasswordForm';
 import ForgotPasswordPage from '../../pages/ForgotPasswordPage';
 import ResetPasswordPage from '../../pages/ResetPasswordPage';
@@ -51,5 +53,12 @@ export function renderChecks() {
   const changePassword = html(<ChangePasswordForm />);
   check('settings change-password form has three masked labelled fields and visibility actions', (changePassword.match(/type="password"/g) || []).length === 3 && changePassword.includes('Show current password') && changePassword.includes('Show new password') && changePassword.includes('Show confirm password') && changePassword.includes('name="currentPassword"') && changePassword.includes('name="confirmPassword"'));
   check('settings password form preserves autofill, strong validation and sign-out explanation', changePassword.includes('autoComplete="current-password"') && (changePassword.match(/autoComplete="new-password"/g) || []).length === 2 && changePassword.includes('All previous sessions') && changePassword.includes('Update password') && (changePassword.match(/required=""/g) || []).length === 3);
+  const profile = html(<ProfileForm user={{ id: 'u', name: 'Alex Example', email: 'alex@example.test', avatarVersion: null }} onSave={() => {}} />);
+  check('profile editor has required labelled name and bounded image format guidance', profile.includes('name="name"') && profile.includes('autoComplete="name"') && profile.includes('type="file"') && profile.includes('accept="image/jpeg,image/png,image/webp"') && profile.includes('5 MB') && profile.includes('256 × 256'));
+  check('profile editor offers save/discard/removal and keeps email read-only', profile.includes('Save profile') && profile.includes('Discard changes') && profile.includes('Remove picture') && profile.includes('alex@example.test (read-only)') && !profile.includes('type="email"'));
+  const initials = html(<Avatar name="Alex Example" />);
+  check('legacy/no-picture avatars fall back to initials', initials.includes('AE') && !initials.includes('<img'));
+  const picture = html(<Avatar name="Alex Example" avatarVersion="test-version" />);
+  check('saved avatars use credentialed image loading and a versioned private API URL', picture.includes('/auth/profile-picture?v=test-version') && picture.toLowerCase().includes('crossorigin="use-credentials"') && picture.includes('alt=""'));
   return checks;
 }

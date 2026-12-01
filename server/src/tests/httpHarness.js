@@ -20,11 +20,12 @@ export function httpRequest(path, { method = 'GET', headers = {}, body } = {}) {
     const timer = setTimeout(() => { socket.destroy(); reject(new Error(`In-memory HTTP request timed out: ${method} ${path}`)); }, 5000);
     res.once('finish', () => {
       clearTimeout(timer);
-      const rawBody = Buffer.concat(bodyChunks).toString();
+      const bodyBytes = Buffer.concat(bodyChunks);
+      const rawBody = bodyBytes.toString();
       let parsed; try { parsed = JSON.parse(rawBody); } catch { parsed = rawBody; }
       const responseHeaders = res.getHeaders();
       if (typeof responseHeaders['set-cookie'] === 'string') responseHeaders['set-cookie'] = [responseHeaders['set-cookie']];
-      resolve({ status: res.statusCode, headers: responseHeaders, body: parsed });
+      resolve({ status: res.statusCode, headers: responseHeaders, body: parsed, bodyBytes });
       socket.destroy();
     });
     res.once('error', (error) => { clearTimeout(timer); reject(error); });

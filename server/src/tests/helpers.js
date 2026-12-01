@@ -23,7 +23,7 @@ export function request(path, { method = 'GET', body, cookie, origin = 'http://l
       cookie(name, value, options) { result.headers['set-cookie'] = serialize(name, value, { ...options, maxAge: options.maxAge / 1000 }); return this; },
       clearCookie(name, options) { result.headers['set-cookie'] = serialize(name, '', { ...options, expires: new Date(0) }); return this; },
       json(value) { result.body = JSON.parse(JSON.stringify(value)); resolve(result); },
-      end() { resolve(result); },
+      end(value) { if (value !== undefined) result.body = value; resolve(result); },
     });
     const req = { method, url: path, query: Object.fromEntries(new URL(path, 'http://test').searchParams), body, ip, headers: { origin, cookie } };
     const finish = (error) => {

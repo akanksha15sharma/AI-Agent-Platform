@@ -30,7 +30,8 @@ export default function UserMenu() {
           aria-label="Open user menu"
           className="flex items-center gap-2 rounded-lg p-1 pr-1.5 transition-colors duration-150 hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:pr-2"
         >
-          <Avatar name={user.name} />
+          <Avatar name={user.name} avatarVersion={user.avatarVersion} />
+          <span className="hidden max-w-32 truncate text-sm font-medium text-ink xl:block">{user.name}</span>
           <ChevronDown
             className={cn(
               'hidden h-4 w-4 text-subtle transition-transform duration-150 sm:block',

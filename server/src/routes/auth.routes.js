@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { validateProfile } from '../validation/profile.js';
 import { RECOVERY_MESSAGE, createResetToken, resetTokenHash, sendPasswordResetEmail, recoveryEmailConfigured } from '../services/passwordRecovery.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
@@ -13,6 +15,7 @@ import { HttpError } from '../utils/HttpError.js';
 const router = Router();
 const limit = createAuthRateLimit();
 const recoveryLimit = createAuthRateLimit({ limit: 5 });
+const profileLimit = createAuthRateLimit({ limit: 20 });
 const changeLimit = createAuthRateLimit({ limit: 5 });
 const resetLimit = createAuthRateLimit({ limit: 10 });
 // A real hash makes missing-user logins perform the same bcrypt work.
@@ -93,6 +96,28 @@ router.post('/change-password', databaseReady, requireAuth, changeLimit, async (
   await revokeOlderSessions(updated);
   clearSessionCookie(res);
   res.json({ message: 'Password updated. Sign in with your new password.' });
+});
+router.patch('/profile', databaseReady, requireAuth, profileLimit, async (req, res) => {
+  const data = validateProfile(req.body);
+  const update = { $set: { name: data.name } };
+  if (Object.hasOwn(data, 'avatar')) {
+    if (data.avatar === null) { update.$unset = { avatarData: 1 }; update.$set.avatarVersion = null; }
+    else { update.$set.avatarData = data.avatar; update.$set.avatarVersion = randomUUID(); }
+  }
+  const version = req.user.authVersion ?? 0;
+  const filter = { _id: req.user._id, ...(version ? { authVersion: version } : { $or: [{ authVersion: 0 }, { authVersion: { $exists: false } }] }) };
+  const user = await User.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  if (!user) throw new HttpError(401, 'Your session has ended. Sign in again.');
+  res.json({ user: publicUser(user) });
+});
+router.get('/profile-picture', databaseReady, requireAuth, async (req, res) => {
+  const user = await User.findOne({ _id: req.user._id }).select('+avatarData');
+  if (!user?.avatarData || !user.avatarVersion) throw new HttpError(404, 'Profile picture not found.');
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  // Images are private and tied to the authenticated user, never public URLs.
+  res.end(user.avatarData);
 });
 router.get('/me', databaseReady, requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
 router.post('/logout', databaseReady, requireAuth, async (req, res) => {

@@ -8,3 +8,4 @@ await import('./performance.test.js');
 await import('./audit.test.js');
 await import('./passwordRecovery.test.js');
 await import('./changePassword.test.js');
+await import('./profile.test.js');
