@@ -1,3 +1,4 @@
+import { deleteAccount } from '../services/deleteAccount.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -159,4 +160,8 @@ test('transaction capability lookup failure is sanitized and fails before deleti
   const result = await ctx.remove(); assert.equal(result.status, 503);
   assert.ok(!JSON.stringify(result.body).includes('private topology information'));
   assert.ok(ctx.db.users.has(ctx.owner)); assert.ok(ctx.db.agents.has(ctx.agent.id));
+});
+
+test('internal deletion rejects query-shaped or missing account IDs before starting a transaction', async () => {
+  for (const _id of [undefined, '', { $ne: null }, ['507f1f77bcf86cd799439011']]) await assert.rejects(deleteAccount({ _id, passwordHash: 'hash' }), { statusCode: 401 });
 });

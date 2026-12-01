@@ -22,10 +22,10 @@ export async function runWorkflow(workflow, input, { owner, sessionId, signal, e
     const step = workflow.steps[index];
     // Recheck permissions at every step; deleted agents or revoked sessions stop execution.
     const [currentWorkflow, agent, session, user] = await Promise.all([
-      Workflow.findOne({ _id: workflow._id, owner }),
-      Agent.findOne({ _id: step.agentId, owner }),
-      Session.findOne({ _id: sessionId, user: owner, expiresAt: { $gt: new Date() } }),
-      User.findById(owner),
+      Workflow.findOne({ _id: workflow._id, owner }, null, { readPreference: 'primary' }),
+      Agent.findOne({ _id: step.agentId, owner }, null, { readPreference: 'primary' }),
+      Session.findOne({ _id: sessionId, user: owner, expiresAt: { $gt: new Date() } }, null, { readPreference: 'primary' }),
+      User.findById(owner, null, { readPreference: 'primary' }),
     ]);
     checkSignal(signal);
     if (!session || !user || (session.authVersion ?? 0) !== (user.authVersion ?? 0)) throw new HttpError(401, 'Your session has ended. Sign in before running again.');

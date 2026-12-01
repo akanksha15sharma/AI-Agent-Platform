@@ -9,10 +9,11 @@
     "dev:server": "npm run dev --prefix server",
     "dev:client": "npm run dev --prefix client",
     "build": "npm run build --prefix client",
-    "start": "npm start --prefix server"
+    "start": "npm start --prefix server",
+    "test": "npm test --prefix client && npm run test:render --prefix client && npm test --prefix server && npm run test:production --prefix server"
   },
   "engines": {
-    "node": ">=20.6.0"
+    "node": "22.x"
   },
   "devDependencies": {
     "concurrently": "^10.0.7"

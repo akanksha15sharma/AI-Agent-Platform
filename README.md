@@ -1,1886 +1,463 @@
 # AI Agent Platform
 
-Full-stack platform for building and running AI agents.
+A full-stack workspace for building private AI agents, chatting with them, and
+connecting them into sequential workflows. React/Vite serves the interface;
+Express/Mongoose provides authenticated APIs; MongoDB stores application data;
+Gemini performs generation; Resend delivers password-recovery emails.
 
-**Stack:** React + Vite + Tailwind CSS · Node.js + Express · MongoDB + Mongoose · JWT + bcrypt + HTTP-only cookies · Gemini API
+**Placement-readiness review: 2026-12-01.** The implemented flows have automated
+regression coverage. Live Atlas/Gemini, inbox delivery, browser responsiveness and
+production-cookie verification remain release gates. No new product features
+were added during this review.
 
-## Getting started
+## Features and scope
 
-Requirements: Node.js 20.6+ and a MongoDB instance (local or Atlas).
+| Area | Implemented behavior |
+| --- | --- |
+| Identity | Registration, login, session restore, logout, HTTP-only JWT cookies and revocable database sessions |
+| Agents | Owned create/list/edit/delete, categories/status, validated saved system instructions |
+| Chat/history | Gemini execution, persisted conversations, resume/rename/delete, cancellation, limits and replay-safe retries |
+| Workflows | Up to eight owned agent steps; add/connect/reorder/remove, save definitions, sequential execution and NDJSON progress |
+| Templates | Predefined local catalog, category/search filters, previews and editable agent prefills saved through the API |
+| Dashboard | User-scoped MongoDB totals, recent activity and zero-filled UTC usage charts |
+| Search | Debounced categorized agent/conversation/workflow queries plus local template search, keyboard selection and direct links |
+| Notifications | MongoDB events for agent creation, workflow completion and failures; unread counts, read-one/read-all/delete |
+| Settings | Appearance, editable name/private picture, current-password change and guarded account deletion |
+| Recovery | Generic email recovery, expiring single-use hashed tokens, password reset and credential-version revocation |
+| UI | Light/dark/system themes, mobile sidebar, shared dialogs/forms/cards, skeletons, empty/error states and transient toasts |
+
+The template catalog is intentionally predefined. Test fixtures are isolated from
+the production entry. Unused placeholder pages had already been removed; the
+remaining input placeholders and `.env.example` values are useful hints/examples.
+Workflow outputs are shown during a run; workflow definitions are persisted.
+Dashboard message metrics measure saved records, not provider billing/token usage.
+
+## Tech stack and structure
+
+- Node **22.x** in all packages; Render pins 22.22.1.
+- React 19.3.1, React Router 7, Vite 8.3.8, Tailwind CSS 4 and Lucide icons.
+- Express 5.3, Mongoose 9.12.1, MongoDB, bcrypt cost 12, HS256 JWTs,
+  Helmet, credentialed CORS and native fetch/AbortController.
+- Gemini REST API for model calls; Resend HTTPS API for recovery email.
+- Node test runner, actual-component SSR checks, a fixture-based Chrome runner,
+  Vite manifests and production configuration checks.
+
+```text
+client/
+  src/
+    auth/                  identity context, protected route, credential helpers
+    components/ui/         reusable accessible controls and native dialogs
+    components/layout/     sidebar, navbar, global search and account/inbox menus
+    components/feedback/   transient toast queue
+    features/              agents, chat, history, workflows, templates, analytics,
+                           search, notifications and Settings forms
+    hooks/                 request lifecycle, cancellation, polling and dismissal
+    pages/                 route composition and request states
+    router/                14 lazy page modules with Suspense fallbacks
+    services/              credentialed API clients and stream handling
+    theme/                 theme state and semantic-token selection
+    tests/                 logic, SSR and browser fixtures
+  scripts/                 guarded production build and bundle/splitting reports
+  vercel.json              SPA routing and deployment headers
+server/
+  src/
+    config/                environment, database, CORS and deployment validation
+    middleware/            session verification, Origin/rate/DB/error checks
+    routes/                auth, agents, conversations, workflows, search,
+                           dashboard, notifications and health
+    models/                User, Session, Agent, Conversation, Workflow, Notification
+    services/              Gemini, email, execution, analytics and account writes
+    validation/            allowlisted bounded input and PNG validation
+    tests/                 model/provider doubles and real Express-stack checks
+  scripts/                 live dependency and isolated production-auth checks
+render.yaml                backend Blueprint
+```
+
+## Architecture and state management
+
+```mermaid
+flowchart TD
+    Browser[Browser] --> Vercel[Vercel: React / Vite assets + SPA fallback]
+    Browser -->|HTTPS + credentialed requests| API[Render: Express API]
+    API --> Guards[Origin + session/version + ownership + validation]
+    Guards --> Services[Chat / workflow / analytics / account services]
+    Services --> DB[(MongoDB Atlas)]
+    Services -->|Server-only API key| Gemini[Gemini API]
+    Services -->|Server-only sending key| Resend[Resend email API]
+    Vercel --> React[React providers in browser]
+    React --> Auth[AuthContext: saved public user]
+    React --> Theme[ThemeProvider: appearance]
+    React --> Toast[ToastProvider: transient feedback]
+    Auth --> Views[Dashboard + Navbar + Sidebar + Settings]
+```
+
+`AuthContext` owns the saved public identity; Settings updates it only after the
+API returns canonical data. Generation checks stop late responses from restoring
+an identity after logout/login. The profile request also sends an expected user
+ID, checked against the authenticated account, to reject stale cross-tab forms.
+Form drafts, dialogs, execution progress and errors use feature-local state.
+Theme preference is the only application preference stored in localStorage;
+credentials remain in HTTP-only cookies. API hooks abort obsolete reads and
+prevent stale results from replacing current ones. Notification refreshes share
+pending work and skip hidden-tab interval refreshes.
+
+Shared primitives include Button/IconButton, PasswordField, FormField, Card,
+PageHeader, Dialog/ConfirmDialog, LoadingState/Skeleton, EmptyState and Avatar.
+Semantic CSS tokens supply both palettes. Navigation includes a skip link, main
+landmark focus, a native modal mobile sidebar, visible focus and reduced-motion
+support. Charts provide a data-table alternative; workflow arrow buttons provide
+an alternative to dragging. These are implementation checks, not a WCAG or
+screen-reader certification.
+
+## Database relationships
+
+```mermaid
+erDiagram
+    USER ||--o{ SESSION : authenticates
+    USER ||--o{ AGENT : owns
+    USER ||--o{ CONVERSATION : owns
+    USER ||--o{ WORKFLOW : owns
+    USER ||--o{ NOTIFICATION : receives
+    AGENT ||--o{ CONVERSATION : used_by
+    WORKFLOW }o--o{ AGENT : references_steps
+    USER {
+      ObjectId id
+      string name
+      string email
+      string passwordHash
+      int authVersion
+      int accountWriteVersion
+      binary avatarData
+      string avatarVersion
+      string passwordResetTokenHash
+      date passwordResetExpiresAt
+    }
+    SESSION {
+      string hashedJti
+      ObjectId user
+      int authVersion
+      date expiresAt
+    }
+    AGENT {
+      ObjectId owner
+      string name
+      string instructions
+      string category
+      string status
+    }
+    CONVERSATION {
+      ObjectId owner
+      ObjectId agent
+      array messages
+      int revision
+      date leaseUntil
+    }
+    WORKFLOW {
+      ObjectId owner
+      array steps
+      array connections
+      int revision
+    }
+    NOTIFICATION {
+      ObjectId owner
+      string eventKey
+      string type
+      date readAt
+    }
+```
+
+Messages are embedded in conversations; steps/connections are embedded in workflow
+definitions. Owner-prefixed indexes support lists/search ordering, notification
+keys are unique per owner, and Session expiry has a TTL index. Reset expiry is
+checked in queries; there is no User TTL index. Agent lists use lean reads while
+preserving the public `id` contract. Search projects narrow fields and caps each
+saved category at five, with a query timeout. Avatar bytes are excluded from normal
+identity queries/responses and served through a private authenticated PNG endpoint.
+
+## Authentication, profile and account workflows
+
+```mermaid
+flowchart TD
+    Register[Register: validate + bcrypt hash] --> User[Create User]
+    User --> Login[Issue signed JWT + database Session]
+    Login --> Cookie[Secure HttpOnly cookie in production]
+    Cookie --> Verify[Verify signature, issuer, audience, expiry]
+    Verify --> Primary[Primary read: Session + User + credential version]
+    Primary --> Owned[Owned API operations]
+    Owned --> Profile[Profile save: canonical metadata to AuthContext]
+    Owned --> Change[Current password change]
+    Recovery[Generic recovery request] --> Mail[Send trusted-origin fragment link]
+    Mail --> Reset[Consume unexpired token digest atomically]
+    Change --> Version[Write bcrypt hash + increment authVersion]
+    Reset --> Version
+    Version --> SignIn[Old sessions fail; manual sign-in]
+    Owned --> Delete[Password + phrase + acknowledgement + expected ID]
+    Delete --> Transaction[Transaction: User and owned records/sessions]
+    Transaction --> Registration[Clear identity/cookie; registration page]
+```
+
+Registration/new passwords require at least 12 characters and at most 72 UTF-8
+bytes without nulls; login/current-password checks retain legacy support. JWTs
+expire after one hour and carry a credential version. Logout revokes its Session.
+Password changes/resets increment the User version in the same atomic update as
+the hash, so revocation survives session-cleanup errors. Hash compare-and-set
+filters prevent concurrent password updates from overwriting newer credentials.
+
+Recovery uses 32 random bytes, stores a SHA-256 digest, expires after 15 minutes,
+and atomically consumes the token. Existing/missing/cooling-down accounts receive
+the same generic response. Email I/O happens after that response, with a bounded
+best-effort send; there is no durable email outbox/retry worker. The fragment token
+is kept in memory and removed from the current browser history entry. Reset does
+not automatically sign in. A missing email configuration returns generic service
+unavailability; real sender-domain/inbox delivery must be verified separately.
+
+Profile editing saves the trimmed name and optional picture in MongoDB. The browser
+accepts JPEG/PNG/WebP up to 5 MB, center-crops to 256 × 256 and emits PNG. The server
+independently enforces a 300 KB normalized payload, PNG checksums/structure,
+bounded decompression and re-encoding. Metadata, SVG and external URL uploads are
+excluded. A new avatar version refreshes shared image sources; failures/removal
+fall back to initials. Profile edits preserve credentials and sessions.
+
+Deletion requires the exact phrase **DELETE MY ACCOUNT**, acknowledgement, current
+password and an expected ID matching the session. A transaction deletes User
+(including picture/reset fields), owned agents/conversations/workflows/notifications,
+and all user Sessions. It checks the verified hash before deleting. Creation paths
+and notification upserts coordinate on a private User write to prevent late orphan
+records. Operations inside transactions are sequential with explicit sessions;
+collections/indexes initialize outside creation transactions. Standalone MongoDB
+retains ordinary CRUD but refuses account deletion before any cascade; Atlas or a
+replica set is required. Backups/provider records are outside this active-DB purge.
+
+## Chat and conversation workflow
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Agent chat
+    participant API as Express
+    participant DB as MongoDB
+    participant Model as Gemini
+    User->>UI: Create/resume conversation and submit message
+    UI->>API: Cookie + content + revision + requestId
+    API->>DB: Verify ownership; inspect replay/revision; acquire lease
+    API->>Model: Saved agent instructions + bounded saved context
+    Model-->>API: Text, truncation or safe provider error
+    alt Complete valid exchange
+      API->>DB: Atomic push of user/reply pair; revision/lease guard
+      API-->>UI: Authoritative saved conversation
+    else Failure or cancellation
+      API->>DB: Release matching lease; record eligible failure notification
+      API-->>UI: Safe error and Retry-After when relevant
+      UI->>API: Refresh saved history before retry
+    end
+```
+
+A conversation holds at most 100 exchanges. Recent complete exchanges are bounded
+for model context while the full allowed transcript stays in MongoDB. Stable
+request IDs make a retry replay the saved result rather than generate twice.
+Concurrent sends use revision and database lease checks. Deleted agents leave
+saved conversations readable; generation becomes unavailable. Rename/chat response
+merging preserves newer titles and message revisions when responses arrive out of
+order. Provider text is rendered as text, not executable HTML.
+
+## Workflow execution
+
+```mermaid
+flowchart TD
+    Draft[Add / connect / reorder owned agents] --> Save[Save definition + revision]
+    Save --> Validate[Check ownership, revision, input and connected chain]
+    Validate --> Check[Primary reads: User, Session, Workflow, Agent]
+    Check --> Start[Stream step_started]
+    Start --> Generate[Gemini with this agent's saved instructions]
+    Generate --> Output[Stream output; pass exact output to next agent]
+    Output --> More{More steps?}
+    More -->|Yes| Check
+    More -->|No| Done[Persist completion notification; terminal event]
+    Check -->|Revoked/deleted| Error[Stop; safe error notification/event]
+    Generate -->|Provider failure| Error
+    Cancel[Disconnect / cancellation / timeout] --> Stop[Abort request; skip remaining steps]
+```
+
+Execution is sequential, streams newline-delimited JSON, stops after 120 seconds
+and uses bounded provider calls. Cancellation releases its execution slot. Each
+step checks primary data so replica lag cannot revive revoked sessions/deleted
+resources. Completed outputs remain visible on failure/cancellation. Workflow
+run outputs are not a persisted execution-history collection.
+
+## Supporting data workflows and API map
+
+Dashboard aggregation concurrently reads owned agents/conversations, computes
+lifetime counts and bounded recent activity, and fills missing UTC chart dates
+with zeros. Errors are shown rather than converted to misleading zero totals.
+Global search debounces 300 ms, cancels obsolete requests, merges saved-record
+results with local template matches and supports keyboard navigation. Notification
+events have unique keys, unread counts and read/delete operations; visible-tab
+polling refreshes every 30 seconds and on focus/events. Toasts are bounded,
+deduplicated transient feedback, separate from MongoDB notifications.
+
+| Route family | Main operations |
+| --- | --- |
+| `/api/auth` | register, login, me, logout, forgot/reset/change password, profile, private picture, account deletion |
+| `/api/agents` | owned CRUD |
+| `/api/conversations` | create/list/read/rename/delete; `/:id/messages` generates/saves chat |
+| `/api/workflows` | owned CRUD; `/:id/execute` streams execution |
+| `/api/dashboard` | owned analytics by validated period |
+| `/api/search` | bounded owned saved-record search |
+| `/api/notifications` | list/count/read/read-all/delete |
+| `/api/health` | process liveness |
+| `/api/health/ready` | bounded MongoDB ping; 503 when unavailable |
+
+All protected records use session-derived ownership. Write Origins are checked
+in addition to CORS. Sensitive settings fields are allowlisted; password hashes,
+reset digests and private image bytes stay outside public user DTOs. Validation,
+network/provider/DB errors and not-found states have recovery UI. Query/operator
+injection, credential/token replay and cross-user access have regression tests.
+
+## Local setup
+
+Use Node 22.x. Install from existing lockfiles in each package:
 
 ```bash
-npm run install:all
-cp server/.env.example server/.env
-cp client/.env.example client/.env
+npm ci
+npm ci --prefix server
+npm ci --prefix client
+```
+
+Copy `server/.env.example` to `server/.env` and `client/.env.example` to
+`client/.env` only if those files do not already exist. Configure private values
+locally; never overwrite existing secrets with examples. Generate a JWT secret
+with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+
+| Environment setting | Location / use |
+| --- | --- |
+| `JWT_SECRET` | Server-only; at least 32 bytes, random and stable across redeploys |
+| `MONGODB_URI` | Server-only Atlas Drivers URI with DB name and encoded credentials; local MongoDB also supports ordinary CRUD |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Server-only configured key and enabled model |
+| `CLIENT_URL` | Exact comma-separated frontend origins; local `http://localhost:5174`, HTTPS in production |
+| `PORT` | Local API 5001; Render supplies its own port |
+| `COOKIE_SAME_SITE` | Local strict; production none for cross-site hosts, lax for compatible same-site custom domains |
+| `TRUST_PROXY_HOPS` | Match trusted ingress; configured Render default 1, local 0 |
+| `RESEND_API_KEY`, `RESET_EMAIL_FROM` | Server-only sending key and verified sender for recovery |
+| `PASSWORD_RESET_ORIGIN` | Optional exact allowed frontend origin; otherwise first CLIENT_URL |
+| `VITE_API_URL` | Public client build setting, e.g. local `http://localhost:5001/api`; production HTTPS URL ending `/api` |
+
+```bash
 npm run dev
 ```
 
-- Client: http://localhost:5174
-- API: http://localhost:5001
-- Health check: `curl http://localhost:5001/api/health`
+Frontend: **5174**. API: **5001** locally. Keep localhost/127.0.0.1 usage consistent
+for cookies. Atlas needs the appropriate local/Render outbound IP access entries
+and a database-scoped user. Recovery sender DNS/recipient permissions must be
+configured in Resend. No other local project or its port is changed by this setup.
 
-## Structure
+## Deployment
 
-```
-client/   React app (Vite)
-server/   Express API
-```
+1. Configure/verify Atlas and Gemini; run `npm run verify:live --prefix server`.
+   It performs a read-only DB ping and one synthetic, potentially billable Gemini
+   generation, exits nonzero on failure and withholds private values. It does not
+   prove CRUD/transaction or inbox behavior.
+2. Import `render.yaml` from the existing repository. Root `server`; build
+   `npm ci --omit=dev`; start `npm start`; readiness `/api/health/ready`.
+   Enter private `sync: false` settings in Render. Manual auto-deploy mode does
+   not suppress the initial Blueprint deployment. Review instance capacity;
+   the Blueprint's free plan does not establish a production availability SLA.
+3. Import the same repo into Vercel with root `client`, Node 22, Vite, build
+   `npm run build:production`, output `dist`. Supply the real Production API URL;
+   the build rejects missing/local/non-HTTPS URLs. SPA rewrites support deep links.
+4. Set reciprocal exact frontend/API origins, then redeploy when build variables
+   change. `app.yourdomain.com` plus `api.yourdomain.com` is the same-site custom-
+   domain arrangement. Separate Vercel/Render domains need None/Secure cookies
+   and can still encounter browser third-party-cookie restrictions. Do not use
+   wildcard credentialed origins or automatically trust every preview deployment.
+5. Verify readiness, deep-link reloads, auth/cookies, real chat/history, workflows,
+   profile images and deletion on disposable staging accounts. Confirm Atlas
+   indexes/transactions, backups and operational limits on the selected plan.
 
-## Authentication and agent ownership
+References: [Vercel Vite routing](https://vercel.com/docs/frameworks/frontend/vite),
+[Render Blueprint](https://render.com/docs/blueprint-spec),
+[Render health checks](https://render.com/docs/health-checks),
+[Mongoose transactions](https://mongoosejs.com/docs/transactions.html).
 
-Registration and login use bcrypt (cost 12) and a one-hour HS256 JWT stored only
-in an HTTP-only cookie. Configure `JWT_SECRET` in `server/.env` with a random
-32-byte value; never place it in a `VITE_*` variable. Generate a value locally:
+## Final review findings and verification
+
+Fixed during this review:
+
+- Workflow permission rechecks explicitly read primary data for User/Session and
+  owned resources, matching the authentication revocation policy.
+- Profile saves bind the cached account ID to the authenticated identity, preventing
+  stale forms from editing a newly signed-in account in another tab.
+- Internal deletion rejects missing/query-shaped IDs before opening a transaction.
+- Root Node metadata now matches both packages; `npm test` runs the offline suites
+  from the repository root. A remaining fixed workflow border uses theme tokens.
+- Replaced historical duplicate audits, obsolete delivery statuses and outdated
+  feature statements with this current project guide. No new user-facing features
+  or dependency upgrades were introduced.
 
 ```bash
-node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-```
-
-The local secret is already configured on this checkout. Other checkouts must
-set their own secret before starting. Changing the secret signs everyone out.
-Use HTTPS in production: cookies are `Secure`, host-only, and use
-`SameSite=Strict`. Keep the frontend and API on the same site (for example,
-`app.example.com` and `api.example.com`) and set `CLIENT_URL` to the exact frontend
-origin. Development remains at http://localhost:5174 with the API on port 5001.
-Do not mix `localhost` and `127.0.0.1` in browser URLs.
-
-| Endpoint | Behavior |
-| --- | --- |
-| `POST /api/auth/register` | Validate name/email/password, hash password, create user and session; 201 |
-| `POST /api/auth/login` | Compare hash and create a session; 200 |
-| `GET /api/auth/me` | Return current user's safe profile; 200 or 401 |
-| `POST /api/auth/logout` | Revoke the current database session and clear the cookie; 204 |
-
-Passwords need at least 12 characters and at most 72 UTF-8 bytes. Email addresses
-are normalized and protected by a unique database index. Password hashes and
-JWTs are never returned in JSON. Browser fetch requests include credentials;
-there are no auth tokens in localStorage or sessionStorage.
-
-Each protected request verifies the token algorithm, signature, issuer,
-audience, expiry, live session, and user. Session IDs are hashed in MongoDB.
-Expired sessions are rejected immediately even before the TTL index removes
-them. Logging out revokes only the current session; replaying its JWT fails.
-
-All agent endpoints require authentication. The server sets `owner` from the
-verified user and filters reads, updates, and deletions by both agent ID and
-owner. Client-supplied ownership is ignored. Another user's ID returns 404.
-**Existing agents without an owner remain in MongoDB but are inaccessible through
-the app.** No deletion, automatic claiming, or first-user migration occurs.
-Before assigning a legacy agent, back it up, verify its intended owner outside
-the app, and explicitly assign that single document to the verified user's ID.
-
-Mutation requests require an exact trusted `Origin`, including command-line
-clients (send `Origin: http://localhost:5174`). This protects login and agent
-writes against CSRF alongside Strict cookies. CORS permits credentials only for
-configured origins. Login and registration share a 20-attempt/15-minute per-IP
-limit; its in-memory store must be replaced with a shared limiter before running
-multiple API instances. Configure proxy trust narrowly if deploying behind a
-reverse proxy; do not blindly trust forwarded client IPs.
-
-Run `npm test --prefix server` and `npm run build`. Tests use the real bcrypt/JWT
-code, Express routes, and Mongoose schema validation with in-memory persistence
-stubs; they never contact the developer's Atlas database. Live browser/Atlas
-verification still requires a reachable MongoDB instance and permitted ports.
-For a manual check: register Alice, create an agent, reload, sign out, register
-Bob, and confirm Alice's agent is absent and inaccessible by direct URL. Then
-log Alice back in and confirm she can still edit and delete her agent.
-
-## Gemini agent execution
-
-Open an owned agent's detail page to chat. Add a personal Gemini key to the
-ignored `server/.env`, then restart the backend:
-
-```dotenv
-GEMINI_API_KEY=your-personal-key
-GEMINI_MODEL=gemini-3.5-flash-lite
-```
-
-Never put this key in `client/.env`, a `VITE_*` variable, a URL, or Git. Create/manage
-it in [Google AI Studio](https://aistudio.google.com/apikey). The model is
-configurable server-side; the default is listed in the
-[official model catalog](https://ai.google.dev/gemini-api/docs/models).
-Without a key the rest of the app works and chat returns an actionable 503.
-
-Create a saved conversation from an agent's detail page or Chat History, then
-send messages to `POST /api/conversations/:id/messages` with
-`{ content, revision, requestId }`. `requestId` is a UUID v4 generated by the
-browser; reuse it when retrying the same message. The server builds history from
-MongoDB and loads the agent's current saved instructions as `systemInstruction`.
-Client-supplied histories, prompts, ownership, keys, or model overrides are not
-used. The former stateless `/api/agents/:id/chat` endpoint has been removed.
-
-The service uses Node's fetch against Gemini's `generateContent` REST endpoint.
-The key travels in the `x-goog-api-key` header. Assistant history is mapped to
-Gemini's `model` role. The internal service returns `{ reply, model, truncated }`; the API atomically
-saves the completed exchange and returns the updated conversation. Thought parts
-are excluded. This is instruction-driven text generation, without
-external tools or autonomous actions.
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as React AgentChat
-    participant API as Express /conversations/:id/messages
-    participant DB as MongoDB
-    participant Gemini
-    User->>UI: Send message
-    UI->>API: Cookie + new message + revision + request ID
-    API->>DB: Verify active session and user
-    API->>DB: Find owned conversation and agent
-    alt Missing or inaccessible agent
-        API-->>UI: 404, without calling Gemini
-    else Owned agent
-        API->>DB: Acquire revision-checked conversation lease
-        API->>Gemini: Saved system instructions + history + server key header
-        Gemini-->>API: Generated text or provider error
-        API->>DB: Atomically append user/reply pair and increment revision
-        API-->>UI: Updated saved conversation, or safe error
-        UI-->>User: Render reply or restore draft for retry
-    end
-```
-
-Each user can start 20 calls/minute across their agents and have one in-flight
-call. Limits use process memory; multiple API instances require a shared store.
-Gemini's own quotas can still return 429, which is surfaced with Retry-After and
-a countdown in the UI. The service has a 45-second timeout. Stop/navigation
-aborts the browser request and upstream call when the connection closes. Requests
-are not automatically retried, avoiding accidental duplicate generations.
-
-Model context uses the latest complete exchanges fitting 21 messages and 32,000
-total characters, including the new message. Limits are 8,000 per user message,
-and 12,000 per assistant message. Output is capped at 2,048 tokens and 12,000
-characters; truncated replies are identified in the UI. Safety blocks, malformed
-responses, missing keys, provider authentication errors, timeouts, and network
-failures have safe messages; provider error bodies and keys are never logged or
-forwarded. Model output is rendered as text rather than executable HTML.
-
-Conversation history is persisted in MongoDB and survives navigation and reloads.
-Each conversation stores up to 100 completed exchanges (200 messages). Gemini
-receives only a bounded recent context; older exchanges remain readable but are
-not necessarily included in the next prompt. Instructions and recent messages
-are sent to Google. The app has no stored transcript for chats made before this
-persistence feature was added.
-
-Tests exercise real routing, auth, bcrypt/JWT, and schema validation with stubbed
-MongoDB persistence and stubbed Gemini fetch responses. No real key or paid call
-is needed for `npm test --prefix server`. For a live check, configure the key,
-connect Atlas, sign in, create an agent with distinctive instructions, and send
-two follow-up messages. Verify that another account cannot access or execute it.
-
-## Persistent conversations
-
-| Endpoint | Behavior |
-| --- | --- |
-| `POST /api/conversations` | Create for an owned `agentId`; optional title |
-| `GET /api/conversations?agentId=...&page=1` | List owned metadata, optionally filtered by owned agent; 50 per page |
-| `GET /api/conversations/:id` | Load owned transcript and current agent availability |
-| `PATCH /api/conversations/:id` | Rename using `{ title }` |
-| `DELETE /api/conversations/:id` | Permanently delete the owned conversation and embedded messages |
-| `POST /api/conversations/:id/messages` | Execute and persist one exchange |
-
-The `Conversation` schema contains immutable `owner` and `agent` ObjectId
-references, an agent-name snapshot, title, timestamps, message preview, revision,
-and embedded messages. Each message records role, text, request ID, timestamp,
-and (for assistant replies) model and truncation status. Compound indexes cover
-owner/recent-activity lists with and without an agent filter. List responses omit
-message bodies. Clients never receive internal lease tokens or lease expiry.
-
-All routes require a live authenticated session; every document query includes
-the current owner. Creating or executing also verifies ownership of the parent
-agent. Deleted agents leave their owner's saved transcripts readable, renameable,
-and deletable, with message submission disabled. No automatic ownership migration
-or claiming of ownerless agents is performed.
-
-A revision-checked, 75-second database lease serializes generation across API
-instances. The successful user/assistant pair and revision increment are one
-atomic MongoDB update. Failed generations do not save partial exchanges; a
-failed database write does not return a successful reply. A reused request ID
-returns the existing saved transcript without another Gemini call. Reusing an ID
-with different content or sending a stale revision returns 409. If a process
-crashes, its lease expires; the token check prevents a stale request from
-unlocking or overwriting a newer one. The in-memory per-user rate limiter remains
-per-process and still needs shared storage for multi-instance rate accounting.
-
-The UI reconciles saved history after network errors or cancellation because the
-write may already have completed before the browser lost the response. Rename
-uses a title-only update, so it never overwrites message history. Deleting during
-generation cannot recreate the deleted conversation. Conversation management has
-loading, retry, validation, and deletion-confirmation states.
-
-Run `npm test --prefix server` and `npm run build`. Persistence tests stub only
-the database/provider boundaries and exercise the actual routes, schemas,
-ownership, revisions, duplicate requests, failure cleanup, pagination, and agent
-deletion behavior. A live check still requires reachable Atlas and a Gemini key:
-create a conversation, send a message, reload and resume it, rename it, verify
-another account cannot access its URL, then delete it and confirm it stays gone.
-
-## Real dashboard analytics
-
-`GET /api/dashboard?days=14` requires the existing authenticated session. The only
-chart periods accepted are 7, 14, and 30 days. The owner always comes from
-`req.user._id`; client owner/user parameters cannot change it. Responses are
-`Cache-Control: no-store`, and both aggregations have a 10-second execution cap.
-No new schema or migration is required.
-
-`server/src/services/dashboard.js` runs two MongoDB aggregations in parallel:
-
-| Collection | Aggregation work |
-| --- | --- |
-| Agents | Owner `$match`, then `$facet` for total/active counts, four newest agents, and creation/latest-update activity |
-| Conversations | Owner `$match`, project only message role/time and metadata, then `$facet` for totals, daily messages, daily conversation starts, and creation/latest-reply activity |
-
-The owner is explicitly cast to an ObjectId because Mongoose does not cast
-aggregation stages. Putting the indexed owner match first excludes other users
-and ownerless legacy agents before any grouping. Existing owner indexes support
-this initial match. Recent agent responses omit instructions. Message content,
-lease tokens, and authentication data are never included in analytics results.
-
-Lifetime message counts use `$size`, `$filter`, and `$sum` on stored message
-arrays. Daily usage uses `$unwind`, a message-timestamp range match, and `$group`
-with `$dateToString` in UTC. Conversation-start buckets use conversation
-`createdAt`, so renaming a conversation does not count as new usage. The service
-fills missing UTC dates with zeros, merges/sorts recent activity from both
-collections, and returns eight events at most. Activity is derived from current
-saved records: creations, each agent's latest update, and each conversation's
-latest saved reply. It is not a permanent audit trail of every edit or deletion.
-
-```mermaid
-flowchart TD
-    Page[DashboardPage] --> Header[WelcomeHeader: authenticated profile]
-    Page --> Hook[useDashboard: period, loading, error, refresh]
-    Hook --> Service[dashboard.service: credentialed request]
-    Hook --> Stats[StatsGrid]
-    Stats --> Card[StatCard: lifetime totals and message breakdown]
-    Hook --> Charts[UsageCharts]
-    Charts --> Messages[Stacked user and AI messages per UTC day]
-    Charts --> Starts[Conversations started per UTC day]
-    Hook --> Agents[RecentAgents]
-    Hook --> Activity[RecentActivity and ActivityItem]
-```
-
-Charts use native SVG, hover titles, legends, and expandable daily-data tables.
-They show independent empty states for periods without messages or conversation
-starts. The page shows loading placeholders, request-error retry controls, and
-zero totals for an empty account. Failed requests never silently become zero
-analytics. Changing periods/unmounting aborts the previous fetch so a stale
-response cannot replace the current dashboard. Refresh fetches the latest saved
-inventory; visiting the dashboard again also refetches it.
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as DashboardPage and useDashboard
-    participant API as GET /api/dashboard
-    participant DB as MongoDB
-    User->>UI: Open dashboard, refresh, or change period
-    UI->>API: Cookie + days=7/14/30
-    API->>DB: Verify session and user
-    par Agent analytics
-        API->>DB: Match owner, facet counts/recent agents/activity
-    and Conversation analytics
-        API->>DB: Match owner, facet counts/daily usage/activity
-    end
-    DB-->>API: Aggregated results without message bodies
-    API->>API: Fill empty UTC days and merge latest events
-    API-->>UI: Stats, series, recent agents, activity, generatedAt
-    UI-->>User: Render cards, charts, lists, or explicit error/empty states
-```
-
-Totals describe currently retained data: deleting a conversation removes its
-messages from these counts, while conversations for deleted agents still count
-if the owner retained them. Active agents means agents whose saved status is
-`active`. Usage measures saved messages, not attempted generations, tokens, cost,
-or billing. Charts include today as a partial UTC day. The two collections are
-read independently rather than under a cross-collection snapshot transaction;
-a concurrent write may be reflected on the next refresh.
-
-Dashboard tests cover tenant scoping, rejected period values, safe database
-errors, empty accounts, lifetime totals, date gaps, year/leap-day boundaries,
-and bounded recent activity. The database boundary returns aggregate fixtures;
-pipeline contracts are checked, but this suite does not execute MongoDB's
-aggregation engine. A live Atlas/browser check is still required to validate
-query execution against a running deployment.
-
-## Agent Template Marketplace
-
-The protected `/explore` route is now a marketplace of 12 predefined starters
-across support, research, engineering, marketing, data, and productivity. The
-sidebar links to it as Templates. These are curated configuration starters,
-not public user agents; browsing or previewing never creates a MongoDB document
-or calls Gemini. The bundled catalog loads synchronously, so it has no separate
-network loading state.
-
-`client/src/features/templates/templateCatalog.js` contains stable IDs, names,
-descriptions, categories, saved-instruction starters, search tags, and example
-user prompts. The catalog and nested lists are frozen. Search is case-insensitive
-and matches every word against names, descriptions, categories, and tags. Search
-and category filters combine, with query-aware category counts and a resettable
-empty-results state. Filter values live in URL search parameters.
-
-Template cards expose Preview and Use Template. Preview uses a native modal
-`dialog` with a labelled title, keyboard focus containment, Escape/backdrop/close
-controls, and page-scroll restoration. It shows the full instructions and sample
-prompts, not fabricated model responses.
-
-```mermaid
-flowchart TD
-    Marketplace[TemplateMarketplacePage] --> Filters[TemplateFilters]
-    Marketplace --> Cards[TemplateCard grid]
-    Marketplace --> Preview[TemplatePreview dialog]
-    Catalog[Immutable templateCatalog] --> Marketplace
-    Cards --> Creation[AgentEditorPage: template query parameter]
-    Preview --> Creation
-    Catalog --> Creation
-    Creation --> Form[Existing AgentForm with editable initialValues]
-    Form --> Service[Existing agents.service saveAgent]
-```
-
-Use Template navigates to `/agents/new?template=<stable-id>`. The editor resolves
-that ID from the catalog, copies only name, description, instructions, and
-category, and sets status to draft. IDs, ownership, tags, and catalog metadata
-are not copied into form data. Prefilling survives a page reload because it uses
-the URL rather than navigation-only state. Each form starts with an independent
-copy, so customization never changes the original template. Switching templates
-resets the create form. Unknown template IDs show recovery links instead of
-silently choosing a different template. Existing edit routes ignore template
-parameters and continue to load the saved agent from the API.
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant Market as Marketplace
-    participant Editor as AgentEditorPage and AgentForm
-    participant API as Existing POST /api/agents
-    participant DB as MongoDB
-    User->>Market: Search, filter, preview
-    Market-->>User: Matching templates and full instructions
-    User->>Market: Use Template
-    Market->>Editor: Navigate with template ID
-    Editor->>Editor: Resolve template and copy editable draft fields
-    User->>Editor: Customize and submit
-    Editor->>API: Edited fields + authentication cookie
-    API->>API: Verify session and validate allowed fields
-    API->>DB: Create new agent with authenticated owner
-    DB-->>API: Saved agent
-    API-->>Editor: 201 + new agent ID
-    Editor-->>User: Navigate to new agent details
-```
-
-Saving reuses the existing API, with its validation, trusted-origin checks, and
-server-assigned owner. It always creates a new private agent; repeated uses of a
-template do not update or share another agent. The existing form retains loading,
-error, and validation states and keeps custom input after a failed save. Template
-creation can be cancelled back to the marketplace. No new backend endpoint,
-schema field, dependency, or database migration is required.
-
-Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
-Client tests exercise catalog coverage, search/filter combinations, immutability,
-URL round-tripping, missing IDs, and independent prefills. Backend tests validate
-every template and save customized copies through the real authenticated routes
-with stubbed persistence, checking owner isolation and invalid input. Native
-dialog behavior and live MongoDB saving still require a browser/deployment check:
-preview, close with Escape, use a template, customize it, save, reload its details,
-and confirm the template remains unchanged for the next use.
-
-## Visual sequential workflows
-
-Open Workflows and choose Create workflow. Add owned agents from the palette,
-connect adjacent steps with Connect or Connect all, and reorder with drag-and-drop
-or the keyboard-accessible Up/Down controls. Remove works on any step. A connected
-chain is rewired in its new order after a move/removal; partial drafts keep only
-links that remain valid. Up to 8 steps are supported, including repeated uses of
-the same agent with distinct node IDs. This editor represents a linear chain;
-branches, cycles, and non-adjacent edges are rejected on the server.
-
-Definitions may be saved as empty or disconnected drafts. Execution requires a
-saved, connected chain with available agents and no unsaved editor changes.
-The list supports loading, retry, empty states, and confirmed deletion. Missing
-agents remain visible as unavailable nodes so users can repair the definition.
-
-### Architecture and schema
-
-`Workflow` stores an immutable owner reference, name, description, ordered steps
-`[{ id: UUID, agentId: ObjectId }]`, connections `[{ from, to }]`, revision, and
-timestamps. It has an owner/updatedAt index. Definitions contain references,
-not copies of agent instructions or API keys. A title/graph update includes the
-expected revision and atomically increments it; stale edits receive 409.
-
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /api/workflows` | List owned definitions |
-| `POST /api/workflows` | Validate and create an owned draft/chain |
-| `GET /api/workflows/:id` | Load an owned definition |
-| `PUT /api/workflows/:id` | Save with expected revision |
-| `DELETE /api/workflows/:id` | Delete an owned definition |
-| `POST /api/workflows/:id/execute` | Stream sequential execution for `{ input, revision }` |
-
-```mermaid
-flowchart TD
-    List[WorkflowsPage] --> Editor[WorkflowEditorPage]
-    Editor --> Builder[WorkflowBuilder: draft, saved revision, execution state]
-    Builder --> Canvas[WorkflowCanvas: nodes, connections, reorder]
-    Builder --> Panel[ExecutionPanel: input, progress, outputs, cancel]
-    Builder --> Service[workflows.service]
-    Service --> Routes[Express workflows.routes]
-    Routes --> DB[(MongoDB Workflow / Agent / Session)]
-    Routes --> Runner[runWorkflow orchestrator]
-    Runner --> DB
-    Runner --> Gemini[Existing generateReply service]
-    Gemini --> Provider[Gemini API]
-    Routes --> Stream[NDJSON response]
-    Stream --> Reader[executionStream decoder]
-    Reader --> Reducer[reduceExecution]
-    Reducer --> Builder
-```
-
-### Execution and cancellation
-
-Before opening a stream, the API authenticates, loads the owned workflow,
-checks its expected revision and connectivity, validates an initial input of up
-to 8,000 characters, and verifies ownership of every referenced agent. Client
-steps, prompts, names, or ownership values never control execution. The topology
-is a snapshot of that saved definition, so mid-run definition edits do not change
-its order. Agent instructions are read from the owned agent at each step.
-
-The response uses `application/x-ndjson`: `start`, `step_started`,
-`step_completed`, and a terminal `completed`, `error`, or `cancelled` event.
-Each event is one JSON line. The client handles chunk boundaries and split UTF-8
-characters, and treats a connection ending without a terminal event as an error.
-Errors before streaming use the normal JSON/HTTP error path; errors after headers
-are sent use a terminal error frame with safe status/message/retry information.
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as WorkflowBuilder
-    participant API as Express runner
-    participant DB as MongoDB
-    participant Gemini
-    User->>UI: Save and run
-    UI->>API: Cookie + initial input + expected revision
-    API->>DB: Verify session, owned definition, and all agent references
-    API-->>UI: Stream start
-    loop Each step in the saved order
-        API->>DB: Recheck workflow, agent ownership, and live session
-        API-->>UI: step_started with input
-        API->>Gemini: Current saved instructions + previous output as user input
-        Gemini-->>API: Reply
-        API-->>UI: step_completed with output
-    end
-    API-->>UI: completed with final output
-    opt Cancel or leave during execution
-        User->>UI: Cancel / navigate away
-        UI->>API: Abort HTTP request
-        API->>Gemini: Abort active request
-        Note over API: No remaining steps are started
-    end
-```
-
-The first agent receives the user's starting input. Every following agent
-receives exactly the previous output, up to the existing 12,000-character Gemini
-response cap. Session revocation, a removed workflow/agent, a provider error, or
-cancellation stops subsequent steps. Already completed outputs remain visible.
-Output truncation is disclosed in the UI before that text feeds the next step.
-There are no automatic retries that could duplicate paid calls.
-
-A per-process limiter allows one active workflow per user and five starts per
-minute. Upstream rate limits retain their retry delay in the stream/UI. Runs have
-a 120-second overall deadline, plus the Gemini service's 45-second per-call
-limit. The frontend AbortController cancels on Stop/navigation; response close
-aborts the server controller and active Gemini fetch. Timers, close listeners,
-and the local concurrency slot are released in a finally block.
-
-Workflow definitions persist in MongoDB. Execution input, progress, and outputs
-are request-scoped and kept in component memory; reload/navigation cancels a run
-and does not resume it. This implementation has no durable background job queue
-or execution-history collection. Editing the graph clears the displayed run
-results. Workflow runs do not create chat conversation documents, so dashboard
-saved-chat metrics continue to measure conversations rather than workflow calls.
-For multi-instance hosting, use shared rate accounting; configure proxies to
-allow streaming long-lived requests rather than buffering the entire response.
-
-### Verification
-
-Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
-Workflow tests cover graph validation/reordering/removal, UTF-8 streaming and
-incomplete streams, owned definition CRUD, revision conflicts, sequential prompt
-and output handoff, safe provider errors, concurrent starts, rate limits,
-session revocation, deleted agents, and cancellation before/during a provider
-call. Database and Gemini boundaries are stubbed; live Atlas/Gemini and browser
-interactions still need a deployment check. A manual check is: add two agents,
-connect/save/reload, execute a small prompt, inspect both outputs, cancel a second
-run, and confirm a separate account cannot load or execute the workflow.
-
-## Navbar global search
-
-The existing navbar search now combines Agents, Conversations, Templates, and
-Workflows. Press `/` outside an editable field to focus it, type 2–100 characters,
-use Up/Down to select a result, and press Enter to navigate. Selection wraps at
-the ends. Home/End jump through an active result list; Escape dismisses it.
-Moving focus or clicking outside the search closes it. Results also work as
-normal links, including opening a link in another tab.
-
-`useGlobalSearch` normalizes whitespace and waits 300 ms before requesting private
-records. Each new query, close, or unmount clears the timer and aborts the prior
-request. An active/cancelled guard also ignores an old response if its fetch
-implementation does not honor abort. Short queries make no API request. Loading,
-no-results, error/retry, and clear states are explicit. Stable category-plus-ID
-selection keys preserve the selected template when saved-record results arrive.
-Combobox/listbox semantics and active-descendant IDs keep input focus during
-keyboard navigation, with categorized groups and result announcements.
-
-### Search logic and ownership
-
-`GET /api/search?q=...` uses the existing database/authentication middleware and
-returns no-store responses. The server trims/collapses whitespace, rejects
-missing, non-string, short, or oversized queries, and escapes regex metacharacters
-before building case-insensitive literal substring searches. Every word must
-match at least one allowed field of a record:
-
-| Category | Searchable fields | Destination |
-| --- | --- | --- |
-| Agents | Name, description, category | `/agents/:id` |
-| Conversations | Title, saved agent name, embedded message content | `/conversations/:id` |
-| Workflows | Name, description | `/workflows/:id` |
-| Templates | Local catalog name, description, category, tags | `/explore?preview=:templateId` |
-
-The three MongoDB queries run in parallel. Each filter includes the authenticated
-owner alongside AND-of-OR word matching; user-supplied owner parameters are
-ignored. Ownerless agents and other users' records are excluded. Query projections
-return only IDs, labels, subtitles, and update timestamps; conversation text is
-searchable but never returned as a search excerpt or transcript. API response
-mapping further restricts the returned fields to result labels and links.
-Existing detail routes independently enforce ownership when a result is opened.
-
-Saved results are sorted by newest update and capped at five per category. The
-server requests six to indicate that more matches exist without an expensive
-total count. Each query has a three-second database execution limit. Existing
-owner indexes scope the reads, while substring matching still scans candidate
-fields within that owner's records. No fuzzy ranking, text-search service,
-new schema, or index migration is introduced.
-
-Templates are predefined public configuration data already bundled with the
-frontend. They are searched locally using the same catalog filter as the
-marketplace and merged into the categorized list, avoiding catalog duplication
-on the server. They remain usable if private-record search fails; the UI clearly
-shows that failure rather than reporting a complete empty result. The marketplace
-now resolves a `preview` URL parameter so a template result opens the actual
-instruction preview directly, with Use Template still leading to the existing
-prefilled creation form.
-
-```mermaid
-flowchart TD
-    Navbar[SearchBar: combobox, grouped results, keyboard control] --> Hook[useGlobalSearch]
-    Hook --> Timer[300 ms scheduler and AbortController]
-    Hook --> Catalog[Existing templateCatalog filter]
-    Timer --> Client[search.service: credentialed GET]
-    Client --> Route[search.routes: authenticate and validate]
-    Route --> Service[searchOwnedRecords]
-    Service --> Agents[(Owned agents)]
-    Service --> Conversations[(Owned conversations)]
-    Service --> Workflows[(Owned workflows)]
-    Catalog --> Merge[Categorized result list]
-    Client --> Merge
-    Merge --> Navbar
-    Navbar --> Navigate[Existing detail routes or template preview]
-```
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as Navbar search
-    participant Hook as Debounce scheduler
-    participant API as GET /api/search
-    participant DB as MongoDB
-    User->>UI: Type query
-    UI->>UI: Match bundled templates immediately
-    UI->>Hook: Schedule private search
-    Note over Hook: Cancel previous timer/request
-    Hook->>API: After 300 ms, cookie + encoded query
-    API->>API: Verify session, validate query, escape literals
-    par Agents
-        API->>DB: Owner + allowed-field word filters
-    and Conversations
-        API->>DB: Owner + title/agent/message filters
-    and Workflows
-        API->>DB: Owner + name/description filters
-    end
-    DB-->>API: Bounded, projected results
-    API-->>UI: Three saved-record groups and more-match flags
-    UI->>UI: Merge with template group, ignoring stale responses
-    User->>UI: Arrow keys + Enter, or click
-    UI-->>User: Navigate to selected result
-```
-
-Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
-Search tests cover timer cancellation, abort-ignoring stale responses, keyboard
-indices, template preview destinations, tenant isolation, body/projection privacy,
-literal regex characters, multiword matching, per-category limits, validation,
-and safe failures. Database tests use fixture-backed query stubs; live MongoDB
-and browser/screen-reader verification remain required. A manual check should
-include typing quickly, keyboard selection across categories, opening each result
-type, clearing/dismissing search, and confirming another account's records never
-appear even with the same search terms.
-
-## Persistent navbar notifications
-
-The existing notification bell now reads a MongoDB `Notification` collection.
-It displays an unread badge (visually capped at 99+, with the full count in its
-accessible label), a paginated inbox, loading/error/retry states, read styling,
-mark-as-read, read-all, deletion, and links to the related resource. Opening an
-unread item marks it read before navigating. Counts come from the server rather
-than client-side decrements or assumptions that a bulk action always leaves zero.
-A failed count refresh is indicated rather than displayed as a fake zero.
-
-### Events and persistence
-
-Notifications are generated server-side for:
-
-- Successful agent creation, including agents created from templates.
-- A workflow completing all steps.
-- Chat or workflow execution failures after execution has begun, including
-  provider errors and execution timeouts.
-
-Rejected validation/authentication requests, disconnected drafts, start-limit
-rejections, and intentional cancellations do not create failure notifications.
-Agent creation notifications are written after the agent saves. Workflow terminal
-completion/error frames are sent after the notification write attempt, so a
-browser refresh triggered by that frame can read the new notification. Chat
-failure notification writes happen before the original execution error returns.
-
-The schema stores immutable owner and event key, event type, title, safe message,
-resource type/ID, nullable readAt, and timestamps. A null readAt means unread.
-Indexes support owner/newest-first listing, owner/unread counts, and a unique
-owner/event-key constraint. Event keys use the agent ID, workflow-run UUID, or
-conversation/message-request UUID. Insert-only upserts deduplicate delivery
-without resetting an existing notification's read state. API serialization removes
-owner/internal event keys and generates links only from known resource types.
-No prompts, generated outputs, API keys, or raw provider/database errors are
-stored in notification messages.
-
-Notification delivery is deliberately separate from the primary operation. A
-notification-storage failure is logged with a fixed safe message and does not
-turn a saved agent or completed workflow into an apparent failure. This is
-best-effort delivery, not a transactional outbox: a failed write or process crash
-can lose the alert, while a successfully stored alert survives reloads/restarts.
-Existing source resources are not modified when a notification is read/deleted.
-Notifications may remain after their target is deleted; destination routes still
-perform their normal ownership/existence checks. Workflow alerts link to the
-builder, not to a persistent execution-history record.
-
-### API and client structure
-
-| Endpoint | Behavior |
-| --- | --- |
-| `GET /api/notifications?page=1` | Owned newest-first inbox, 20 items, more-page flag, unread count |
-| `GET /api/notifications/unread-count` | Owned unread count |
-| `PATCH /api/notifications/:id/read` | Idempotently set first readAt; return notification/count |
-| `PATCH /api/notifications/read-all` | Mark only this owner's unread documents; return count |
-| `DELETE /api/notifications/:id` | Delete only the owned item; return current count |
-
-All endpoints require the existing live session and include the authenticated
-owner in queries. Foreign or missing notification IDs return 404. Mutations use
-the existing trusted-Origin protection. Responses are no-store. Read-all only
-matches readAt:null, and repeated read-one calls preserve the first read timestamp.
-The count is fetched after mutations, so newly arriving unread items are not
-silently hidden by a hardcoded client zero.
-
-`NotificationsMenu` uses `useNotificationCount` for the badge and mounts
-`NotificationPanel` when opened. The panel loads and paginates actual records and
-performs mutations through `notifications.service`. Shared polling helpers refresh
-on visible-page intervals (30 seconds), focus/visibility changes, and same-browser
-`notifications:changed` events. Agent creation, workflow terminal events, and chat
-failures trigger those events through the existing request services. Mutations
-publish their returned count. Pending count polls are aborted when a newer count
-is applied; requests, timers, and event listeners clean up on unmount/logout.
-Other tabs/devices receive updates on polling or foreground refresh, not through
-WebSockets or push delivery.
-
-```mermaid
-flowchart TD
-    Agent[Agent creation] --> Writer[notifications service]
-    Workflow[Workflow completion/failure] --> Writer
-    Chat[Chat execution failure] --> Writer
-    Writer --> Store[(MongoDB Notification: owner + unique event key)]
-    API[Authenticated notifications routes] --> Store
-    Menu[NotificationsMenu] --> Count[useNotificationCount]
-    Count --> API
-    Menu --> Panel[NotificationPanel: list/read/read-all/delete]
-    Panel --> API
-    Events[Local action events, focus, visible polling] --> Count
-    Events --> Panel
-    Panel --> Resource[Owned agent, workflow, or conversation route]
-```
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as Navbar bell
-    participant Action as Existing action/execution API
-    participant Writer as Notification service
-    participant DB as MongoDB
-    participant Inbox as Notifications API
-    User->>Action: Create agent or execute workflow/chat
-    Action->>Writer: Successful creation/completion or actual failure event
-    Writer->>DB: Insert-only upsert with owner + event key
-    Action-->>UI: Original action result / terminal execution frame
-    UI->>Inbox: Refresh unread count with cookie
-    Inbox->>DB: Count unread for authenticated owner
-    Inbox-->>UI: Badge count
-    User->>UI: Open bell and read/delete an item
-    UI->>Inbox: Owned list or mutation request
-    Inbox->>DB: Query/update using owner and notification ID
-    DB-->>Inbox: Result and current unread count
-    Inbox-->>UI: Updated list/count
-    UI-->>User: Refresh badge and related-resource navigation
-```
-
-Run `npm test --prefix client`, `npm test --prefix server`, and `npm run build`.
-Notification tests cover polling lifecycle, badge formatting, server event hooks,
-deduplication/read-state preservation, pagination, all mutation ownership checks,
-private-data exclusion, cancellation exclusions, safe persistence failures, and
-primary-operation success when alert storage fails. Database/provider boundaries
-are stubbed. Live Atlas persistence and browser interactions remain unverified
-until tested in a reachable deployment. Manual check: create an agent, open its
-alert, complete/fail a workflow, mark all read, delete an unread alert, reload, and
-confirm another account cannot see or mutate those records.
-
-## Shared UI system and accessibility
-
-The frontend uses semantic color tokens in `src/index.css` for canvas, surfaces,
-text, borders, accent, and status colors. Existing feature pages now use these
-shared tokens rather than assuming white backgrounds. The chart SVGs also use
-semantic variables for lines, labels, and series. Light and dark palettes have
-checked text contrast pairs (4.5:1), input boundaries, and focus indicators (3:1).
-These checks cover token combinations, not a complete WCAG audit of every screen.
-System fonts avoid another network/font dependency.
-
-`ThemeProvider` supports Light, Dark, and System. A small early document script
-applies the saved preference before the app paints. The topbar toggle switches
-the resolved theme; Settings exposes all three choices and the real read-only
-account profile. Device-theme and cross-tab preference changes are observed.
-Only the appearance preference is stored in localStorage; authentication tokens
-and application records remain on their existing paths. Blocked preference
-storage falls back to in-memory/system behavior.
-
-Reusable components now include:
-
-| Component | Responsibility |
-| --- | --- |
-| `PageHeader` | Consistent title, supporting text, and wrapping actions |
-| `Card`, `Button`, `IconButton`, `Badge` | Surfaces, spacing, variants, states, and visible focus |
-| `FormField` | Label/control IDs, required state, hint/error descriptions, aria-invalid |
-| `LoadingState`, `Skeleton` | Announced loading status with hidden decorative placeholders |
-| `EmptyState` | Concise explanation and contextual recovery action |
-| `Dialog` | Native modal focus containment, Escape/backdrop close, scroll locking and restoration |
-| `ConfirmDialog` | Destructive action with Cancel initially focused, busy close protection, inline error |
-| `ThemeToggle` | Accessible light/dark action using shared theme state |
-| `ToastProvider` | Bounded transient feedback, dismissal, announcements, pause-on-hover/focus |
-
-Buttons have consistent sizing and explicit danger/loading variants. A disabled
-link-button prevents navigation and leaves the keyboard tab order. Forms retain
-the existing API validation, with agent-form field hints, character counts,
-connected errors, and focus on the first invalid field. Error messages remain
-inline even when a toast is also emitted. Toasts supplement successful create,
-update, delete, notification, and workflow feedback rather than announcing every
-background poll or chat reply. They are capped at three, deduplicated, rendered
-as text, dismissible, and timed with hover/focus pausing.
-
-The shell now uses a two-row mobile navbar so search and actions do not compete
-for the same narrow row. Search/popovers are viewport-bounded. The mobile sidebar
-uses the same native modal primitive, restoring opener focus when dismissed.
-Desktop navigation has a clearer active state and account footer. Route changes
-focus the main landmark, and the skip link remains available. Card grids shrink
-with their containers, long content wraps, controls have touch-friendly targets,
-and reduced-motion preferences disable decorative animation. Native delete
-confirmations are shared by agents, conversations, and workflows. Template
-previews also use the shared dialog instead of maintaining a separate modal.
-
-```mermaid
-flowchart TD
-    Root[App] --> Theme[ThemeProvider]
-    Theme --> Tokens[Semantic CSS variables: light/dark]
-    Theme --> Toast[ToastProvider]
-    Toast --> Auth[Existing AuthProvider and Router]
-    Auth --> Shell[Responsive Sidebar + Topbar + Main]
-    Shell --> Pages[Existing feature pages]
-    Pages --> Primitives[Cards, fields, loading/empty states, buttons]
-    Pages --> Modal[Dialog and ConfirmDialog]
-    API[Existing API service responses] --> Toast
-    Primitives --> Tokens
-    Modal --> Tokens
-```
-
-Verification commands:
-
-```bash
-npm test --prefix client
-npm run test:render --prefix client
-npm test --prefix server
-npm run build
-npm run test:browser --prefix client  # requires an environment able to launch Chrome
-```
-
-Logic tests cover theme validation/system resolution/storage failures, toast
-queue behavior, feedback routing, and palette contrast. Render checks build the
-actual React components with Vite and inspect their server-rendered markup for
-labels, error IDs, disabled/busy states, dialog naming, skeleton announcements,
-and recovery actions. This is not interactive DOM or screen-reader verification.
-The full backend regression suite continues to use its existing database/provider
-stubs; no server routes, ownership rules, or schemas were changed by this UI work.
-
-A separate browser harness in `src/tests/browser` bundles fixture-only data and
-mock fetches, with no production import path. It is intended to check pages in
-both themes at desktop/mobile sizes, horizontal overflow, named controls, modal
-opening/closing and focus, toasts, and empty/loading/error states. Generated
-bundles, temporary Chrome profiles, screenshots, and results stay in ignored
-`client/.ui-test/`. Chrome cannot launch in the current restricted environment:
-process/socket operations fail with EPERM. Browser scenarios therefore remain
-unverified here; the harness is available to run in an unrestricted environment.
-No fixture user data is shipped in the normal production entry bundle.
-
-### Performance audit and optimization
-
-Measured with the same installed toolchain using production builds before and
-after this change. Values below are decimal kB; gzip uses Node `gzipSync` for
-both builds (Vite's displayed estimate uses different compression settings).
-The baseline was UI commit `04022e4`.
-
-| JavaScript metric | Before | After | Interpretation |
-| --- | ---: | ---: | --- |
-| Initial static dependency graph, raw | 430.267 kB | 366.866 kB | 14.7% less JS before the selected route |
-| Initial static dependency graph, gzip | 130.914 kB | 116.853 kB | 10.7% less compressed initial JS |
-| All emitted JS, raw | 430.267 kB | 439.809 kB | Splitting introduces loader/shared-chunk overhead |
-| All emitted JS, gzip (sum of chunks) | 130.914 kB | 146.557 kB | Separate compression costs more if every route is visited |
-
-The initial graph excludes the selected page's dynamic chunk and its dynamic
-shared dependencies, which the browser also fetches when that route renders.
-These are bundle measurements, not measured improvements in LCP, API latency,
-React commit duration, or database execution time. CSS remains shared. There is
-no global vendor-chunk rule: Vite shares modules based on the actual import graph.
-
-- **Route loading (`client/src/router/index.jsx`):** twelve page modules use
-  `React.lazy` with literal dynamic imports. Route-level `Suspense` shows the
-  existing accessible skeleton while preserving the shell. Auth checks, nested
-  layouts, URL parameters, edit/new routes, and login/register behavior remain.
-  Vite content hashes support normal asset caching on revisits. A failed chunk
-  import reaches React Router's existing error boundary; reloading requires a
-  working connection and deployment serving the referenced assets.
-- **Rendering (`WorkflowBuilder`, `WorkflowCanvas`):** memoized saved-draft
-  serialization, agent ID lookup, missing-agent checks, and filtered palette
-  depend on their actual inputs. The canvas uses `memo` with a stable `onChange`
-  callback, so typing execution input does not rebuild the graph. Draft edits,
-  ownership changes, and execution progress still update it. ID lookup changes
-  nested step/agent scanning into set membership checks. Memoization is selective;
-  it is not applied indiscriminately to inexpensive components.
-- **Requests (`useNotificationCount`, `services/singleFlight.js`):** overlapping
-  polling/focus/visibility refreshes share pending work instead of cancelling and
-  restarting requests. Results are not cached. Notification mutations invalidate
-  pending work; authoritative returned counts override older requests. Cleanup
-  aborts and clears work for safe remounts. Existing search debounce, abort/stale
-  response protection, hidden-tab polling suppression, and no-store API policies
-  are retained. No cross-user cache or authentication changes were introduced.
-- **MongoDB (`models/Agent.js`, `routes/agents.routes.js`):** owner-prefixed
-  compound indexes match descending creation and update ordering. Lists use a
-  deterministic `_id` tiebreaker and `lean()` to avoid document hydration; explicit
-  mapping preserves the existing `id`/no-`_id`/no-`__v` JSON contract. Agent
-  instructions and other existing fields remain available. Conversation and
-  workflow lists already have matching indexes; search already uses lean reads,
-  narrow projections, bounded results/timeouts, and concurrent queries. Dashboard
-  aggregations already run concurrently and project away message text. Regex
-  substring search and lifetime analytics still scale with an owner's data;
-  these indexes do not turn arbitrary regex matching into indexed text search.
-
-Mongoose declares the new indexes; confirm they are created in the target Atlas
-cluster (or apply them through your normal migration process if automatic index
-creation is disabled). No destructive index sync/drop is performed. Validate
-with `explain('executionStats')` against representative owned data and compare
-`totalKeysExamined`, `totalDocsExamined`, blocking sort stages, and execution time.
-No live Atlas benchmark was possible in this environment; index storage/write
-cost is a tradeoff, and unbounded agent lists remain a future pagination concern.
-
-```mermaid
-flowchart LR
-    URL[Route navigation] --> Guard[Existing authentication guard]
-    Guard --> Shell[Persistent dashboard shell]
-    Shell --> Lazy[Fetch selected page chunk]
-    Lazy --> API[Existing owned API requests]
-    API --> Query[Owner filter + compound index + lean list]
-    Query --> JSON[Preserved response contract]
-    JSON --> UI[Page and selectively memoized workflow canvas]
-    Events[Polling / focus / visibility] --> Pending[Share pending count request]
-    Mutation[Notification mutation] --> Invalidate[Abort and invalidate old request]
-    Invalidate --> Pending
-```
-
-Reproduce checks and bundle measurements:
-
-```bash
-npm test --prefix client
-npm run test:render --prefix client
-npm test --prefix server
+npm test                              # client logic + SSR + backend + production auth
 npm run build
 npm run test:splitting --prefix client
 npm run bundle:report --prefix client
-npm run test:browser --prefix client
+npm run test:browser --prefix client   # requires a runnable Chrome installation
+npm run verify:live --prefix server    # live DB ping + one synthetic model call
+npm audit                             # repeat within client/ and server/
 ```
 
-The manifest-based splitting check verifies all twelve pages are dynamic entries
-outside the entry's static dependency graph. Client tests cover pending-request
-sharing, retry after rejection, and cancellation/restart races. Server tests
-verify list response compatibility and compound index definitions, alongside
-existing CRUD, ownership, auth, chat, workflow, analytics, and notification tests.
-Browser execution remains blocked by Chrome `EPERM` process/socket restrictions;
-SSR render checks do not establish interactive behavior or real-world speed.
+Review results:
 
-### Application audit — 2026-11-29
-
-**Result:** source review and automated regression checks completed with fixes.
-This is not a completed live browser-to-Atlas-to-Gemini certification. Browser,
-external-service, and dependency-audit blockers are recorded below rather than
-counted as passing tests. No environment credentials were printed or changed.
-
-#### Fixes and cleanup
-
-- `services/apiResponse.js` and `services/api.js`: a successful response containing
-  HTML, malformed JSON, `null`, or a primitive previously reached pages as unusable
-  data, sometimes after a success toast. Such responses now produce a safe,
-  actionable API error. Valid object/array responses, empty 204 deletes, aborted
-  requests, and non-JSON proxy failures retain their appropriate behavior.
-- `features/conversations/conversationState.js` and `ConversationPage.jsx`: a
-  delayed rename response could replace newer messages with its older document
-  snapshot; a delayed chat response could likewise undo a newer title. Renames
-  now merge only title metadata. Chat responses preserve the newest message
-  revision and title timestamp, and callbacks cannot replace another conversation.
-  These are frontend reconciliation fixes; database history was not migrated.
-- `NotificationPanel.jsx`: replaced the remaining fixed light-theme list divider
-  with the shared theme-aware border token.
-- Removed the unreferenced `PlaceholderPage.jsx` and unused stateless
-  `validateChat` validator. Kept the shared chat limits used by persisted context
-  construction and Gemini. Replaced the legacy validator test with coverage that
-  the current chat request allowlist ignores client-supplied history, system roles,
-  and ownership fields.
-
-#### Coverage and final verification
-
-| Area | Automated evidence / source review | Limit |
-| --- | --- | --- |
-| Authentication | Registration validation, bcrypt, JWT tampering/expiry/algorithm rejection, HTTP-only SameSite cookies, session restore/revocation, logout replay, origin checks, rate limiting | Actual browser cookie behavior over production HTTPS not tested |
-| Dashboard | Owner-scoped pipelines, zero totals, bounded activity, UTC/date boundaries, errors and period validation | No live Atlas aggregation or timing measurement |
-| Agents | Owned create/list/read/update/delete, validation, legacy ownerless isolation, lean response compatibility, index definitions; real Express CRUD journey | Real database indexes/persistence not verified |
-| AI chat | Saved system prompt, role/context construction, provider error/quota/timeout/cancellation handling, atomic exchanges, replay protection, leases and transcript limits | Provider responses mocked in passing tests |
-| Conversation history | Create/list/resume/rename/delete, pagination, deleted-agent read-only history, concurrent lease/revision protection, rename/chat response ordering | React event-to-API integration not browser-verified |
-| Workflows | Save/edit/delete, graph validation, ownership, revisions, exact sequential output handoff, progress parsing, quota errors, cancellation, deletion and session revocation during runs | Real provider streams and browser progress/cancel interactions not verified |
-| Templates | Catalog/category/search consistency, safe draft prefills, unknown IDs, customized creation through owned API | Preview/form interactions not browser-verified |
-| Global search | Categories, literals, every-word matching, result bounds, ownership, debounce, keyboard indices, stale-request protection and errors | Actual focus/navigation interactions not verified |
-| Notifications | Generation, idempotency, isolation, unread counts, read-one/read-all/delete, pagination, persistence failures and polling cleanup | Live bell updates not browser-verified |
-| Settings | Reviewed real profile display and theme controls; theme storage/system/error fallbacks and palette contrast tested | At audit time only appearance and read-only account details existed; see the later Change Password section for the credential editor |
-| Accessibility/responsiveness | Shared semantic controls, associated labels/errors, dialog naming, disabled/busy states, skeleton status, recovery actions, theme contrast; reviewed responsive shell, reduced motion, keyboard handling | No screen-reader, zoom, visual layout, touch, focus-trap or WCAG conformance certification |
-
-Passing checks:
-
-- `npm test --prefix client`: **32/32**.
-- `npm run test:render --prefix client`: **10/10** actual-component SSR markup checks.
-- `npm test --prefix server`: **71/71**.
-- `npm run build`: production frontend build passed. The Express backend is plain
-  JavaScript and has no separate compilation/build script.
-- `npm run test:splitting --prefix client`: all **12** page modules remain outside
-  the initial static bundle graph.
-- `git diff --check`: passed.
-
-`server/src/tests/httpHarness.js` exercises the actual Express app using Node
-IncomingMessage/ServerResponse and in-memory streams, without listening on a
-network socket. Four new HTTP tests cover JSON parsing/size limits, CORS preflight,
-security headers, missing/untrusted Origin, duplicate query parameters, cookies,
-session revocation, and an integrated owned-resource journey. That journey creates
-an agent, edits it, rejects another user's access, sends/replays a saved chat,
-renames/resumes history, executes a workflow, reads/deletes notifications, removes
-resources, verifies deleted-agent transcripts, and logs out. Database operations
-and outbound Gemini calls are test doubles; it is not a real MongoDB integration
-or TCP/proxy/browser test. Deliberate negative-path server-error log lines in the
-suite are expected assertions, not evidence of failed positive-path tests.
-
-The browser fixture runner now includes registration, agent editing, and unknown
-routes alongside the existing pages: **37 planned scenarios**, covering light
-and dark layouts, 320/390/768/1280 widths, empty/loading/error states, modal focus,
-and toast dismissal. Fixture fetches are synthetic and do not constitute a live
-CRUD journey. It stops on the first unavailable-browser failure; the remaining
-scenarios must not be interpreted as passing.
-
-#### Security review and unverified functionality
-
-Source review confirmed owner filters on protected resources, allowlisted input,
-server-side Gemini credentials, bcrypt password hashes, fixed JWT algorithm and
-audience/issuer, server session revocation, production secure cookie configuration,
-trusted-Origin write protection, response security headers, no-store protected
-APIs, and text rendering of user/model output. No `dangerouslySetInnerHTML` or
-eval-based rendering was found. Only theme preference is stored in localStorage;
-authentication stays in HTTP-only cookies. This is a source review and regression
-suite, not a penetration test or proof of absence of vulnerabilities.
-
-The following checks did not complete successfully:
-
-- `npm run test:browser --prefix client`: Chrome launch failed with `EPERM` on
-  process/socket operations. No interactive page scenario or screenshot passed.
-- A connection attempt using the configured MongoDB URI, with automatic index and
-  collection creation disabled, failed in the network/DNS/access category. No
-  application data was written; the raw URI and driver error were withheld. This
-  failure cannot distinguish sandbox networking from Atlas access-list issues.
-- A configured Gemini call with a synthetic audit prompt failed with safe status
-  **502** (cannot reach provider). Real model availability, quota, billing, and
-  successful generation remain unverified.
-- Production dependency audits for both client and server failed because
-  `registry.npmjs.org` could not resolve (`EAI_AGAIN`). No vulnerability verdict
-  can be given, and no dependency versions were changed based on unavailable data.
-
-Known deployment limits retained: authentication/chat limits are per process,
-SameSite=Strict cookies require a compatible frontend/API site arrangement,
-unbounded agent/workflow lists and owner-scoped substring searches need future
-scale testing, and MongoDB indexes must be confirmed in Atlas. No deployment or
-existing repository history was changed.
-
-To close the remaining verification gap in an unrestricted environment, rerun
-all commands above plus `npm run test:browser --prefix client` and `npm audit
---omit=dev` in each package. Use a dedicated test account to exercise the actual
-frontend on 5174 with the API and Atlas: registration/login/logout, agent CRUD,
-template customization, two-turn chat followed by reload/rename/delete, connected
-workflow execution and cancellation, search navigation, notification read/delete,
-and persisted theme selection. Check a second account cannot access the first
-account's resource URLs. Check both themes and mobile/tablet/desktop widths,
-keyboard-only operation, screen-reader announcements, and production HTTPS cookies.
-
-Repository delivery is also blocked in this session: `git add` cannot create
-`.git/index.lock` because `.git` is read-only, so the audit changes have not been
-committed. The requested push was attempted with the existing SSH override and
-failed because `github.com` could not resolve. Changes remain in the working tree;
-no alternate repository, force push, or history rewrite was used.
-
-### Production deployment: Vercel + Render + MongoDB Atlas
-
-**Current release gate:** deployment preparation is implemented, but live checks
-have not passed. `npm run verify:live --prefix server` was run with the existing
-local server configuration: MongoDB failed in the network/DNS/access category and
-Gemini failed with safe status 502. Credentials, URI, provider bodies and replies
-were withheld. Nothing was provisioned or deployed. Production hostnames have not
-been supplied; the URLs below are placeholders to replace before release.
-
-```mermaid
-flowchart LR
-    Browser[Browser] -->|HTTPS SPA and lazy assets| Vercel[Vercel: React / Vite]
-    Browser -->|HTTPS API: credentials include| Render[Render: Express / Node 22]
-    Render -->|TLS: owned data, users and sessions| Atlas[MongoDB Atlas]
-    Render -->|HTTPS: server-only API key| Gemini[Gemini API]
-    Render -->|Secure HttpOnly host-only JWT cookie| Browser
-    RenderCheck[Render readiness probe] -->|GET /api/health/ready| Render
-    Git[Existing GitHub repository] --> Vercel
-    Git --> Render
-```
-
-The browser calls Render directly using the public `VITE_API_URL`. Vercel does
-not proxy the API or store its secrets. JWTs stay in HTTP-only cookies, session
-revocation remains in MongoDB, and Gemini keys never enter the frontend bundle.
-
-#### Configuration files
-
-- `client/vercel.json`: Vite build/output settings, basic response security
-  headers and SPA fallback for direct navigation/reloads on nested routes.
-- `client/scripts/production-build.js`: Vercel uses `npm run build:production`,
-  which rejects missing/local/non-HTTPS API URLs before building. Normal
-  `npm run build` remains available for local regression builds.
-- `render.yaml`: Node web service rooted at `server`, lockfile-based installation,
-  `npm start`, readiness endpoint, manual deploys, and secret/environment prompts.
-  The conservative default is a free instance; select a suitable paid instance
-  before relying on production availability/capacity. Blueprint creation itself
-  can initiate the first deploy; `autoDeployTrigger: off` disables later automatic
-  commit deploys, not that initial creation.
-- `server/src/config/deployment.js`: validates exact frontend origins, production
-  HTTPS, required database/provider settings, cookie mode, port and proxy hops.
-  Both packages declare Node 22; Render additionally pins 22.22.1.
-- `server/src/services/auth.js`: production cookies use the `__Host-` name,
-  `Secure`, `HttpOnly`, `Path=/`, no Domain, and configurable SameSite. Logout
-  clears the cookie with matching attributes.
-- `server/src/app.js` / `index.js`: configurable bounded proxy trust, explicit
-  `0.0.0.0` bind and Render-supplied PORT. Existing origin-checked writes and
-  credentialed CORS remain in force.
-- `/api/health`: process liveness (200 even when MongoDB is disconnected).
-  `/api/health/ready`: no-store readiness; connected state plus a MongoDB ping
-  bounded by a 2-second driver timeout, otherwise a sanitized 503. No Gemini calls
-  run on health probes; provider checks are explicit to avoid repeated billable
-  generations and provider quota making the API unhealthy.
-
-#### Environment matrix
-
-| Variable | Where | Production value |
-| --- | --- | --- |
-| `VITE_API_URL` | Vercel Production build environment | `https://your-api.onrender.com/api` or your HTTPS API custom domain |
-| `NODE_ENV` | Render | `production` (Blueprint sets it) |
-| `PORT` | Render | Platform-supplied; do not override with localhost port |
-| `CLIENT_URL` | Render | Exact frontend origin, e.g. `https://your-project.vercel.app`, without a path |
-| `MONGODB_URI` | Render secret | Personal Atlas Drivers URI with database name and encoded credentials |
-| `GEMINI_API_KEY` | Render secret | Your Gemini API key |
-| `GEMINI_MODEL` | Render | Exact model enabled for that key, verified by the live check |
-| `JWT_SECRET` | Render secret | Blueprint-generated random value; keep stable across redeploys |
-| `COOKIE_SAME_SITE` | Render | `none` for separate platform domains; `lax` preferred for same-site custom domains |
-| `TRUST_PROXY_HOPS` | Render | `1` for the configured direct Render ingress; verify actual proxy topology |
-
-Never put JWT, MongoDB, or Gemini secrets in a `VITE_` variable, a tracked `.env`,
-a Vercel URL, or a public log. `.env.example` files are documentation only; real
-local `.env` files remain ignored and unchanged. Vite embeds its API URL at build
-time, so changing the Vercel value requires a new build/deployment.
-
-#### Authentication and domain choice
-
-Separate `*.vercel.app` and `*.onrender.com` origins are cross-site. `SameSite=None`
-with `Secure` permits the cookie protocol, but browsers/privacy policies can still
-block third-party cookies. It is not possible to guarantee cross-site login by
-changing CORS alone. Prefer `https://app.yourdomain.com` on Vercel and
-`https://api.yourdomain.com` on Render, use `COOKIE_SAME_SITE=lax`, and update
-`CLIENT_URL`/`VITE_API_URL` accordingly. These are cross-origin but same-site.
-Keep the cookie host-only to the API; do not add a shared Domain.
-
-If choosing custom domains, update the Blueprint cookie value too so later
-Blueprint syncs do not reset it to `none`. For default platform domains, verify
-login with the target browsers' actual privacy settings before release; a
-same-origin API proxy is a future alternative and is not configured here.
-
-CORS returns only explicitly allowed origins and allows credentials. Every
-state-changing API request also requires an exact trusted Origin; this is the
-existing CSRF defense when cross-site cookies are enabled. Wildcard origins,
-missing Origin on writes, and arbitrary preview subdomains are not accepted.
-Keep Vercel previews isolated from production data; use explicit staging URLs
-and a separate staging backend/Atlas database if enabling authenticated previews.
-Proxy trust must match the real trusted ingress chain; do not set it to `true`
-or change hop counts without checking header handling, because IP-based rate
-limits depend on it. The current limiters are per-process, so keep one API
-instance until limits use a shared store.
-
-#### Deployment workflow, in order
-
-1. **Verify dependencies before release.** In an environment with network access,
-   configure the existing local `server/.env` securely and run:
-
-   ```bash
-   npm test --prefix client
-   npm run test:render --prefix client
-   npm test --prefix server
-   npm run test:production --prefix server
-   npm run verify:live --prefix server
-   ```
-
-   The last command exits nonzero unless both dependencies pass. MongoDB is a
-   read-only ping with index/collection creation disabled; it does not prove CRUD
-   privileges. Gemini uses one synthetic prompt and can incur normal API usage.
-   Test real persistence, auth and chat through the staging application too.
-   Do not deploy based solely on passing mocked tests.
-
-2. **Prepare Atlas.** Create a database user scoped to the application database,
-   copy the Connect → Drivers URI, include the database name, and percent-encode
-   reserved characters in credentials. Add only the required local/CI egress
-   addresses for preflight. Once the Render service is assigned, add its actual
-   Connect → Outbound CIDR ranges to Atlas Network Access. Do not assume your
-   laptop's IP covers Render. Resolve DNS/TLS, credentials, or access-list errors
-   before proceeding; do not print the URI to diagnose them.
-
-3. **Choose final hostnames and stage values.** Assign the intended Vercel project
-   name/custom frontend domain and Render API name/custom domain. Set the exact
-   reciprocal URLs from the matrix. Reserved URLs can be prepared before the
-   first app build; placeholder examples must not be left as real settings.
-   No platform domains are assumed by the committed configuration.
-
-4. **Commit/push to the existing repository** after tests and live gates pass.
-   No new repository, force push, or history rewrite is needed. Configuration
-   can be reviewed before any cloud resources are created.
-
-5. **Create the Render web service.** Import `render.yaml` as a Blueprint from
-   this repository (or enter equivalent native Node settings). Root directory:
-   `server`; build: `npm ci --omit=dev`; start: `npm start`; health path:
-   `/api/health/ready`. Supply all `sync: false` values privately in Render and
-   review the instance plan. Update `sync: false` values in the Render dashboard
-   for later changes; Blueprint sync does not keep prompting for them. Do not
-   override Render's PORT. After configuring Atlas egress access, manually deploy
-   and require a 200 readiness response before connecting frontend users.
-
-6. **Create the Vercel frontend project.** Import the same repository, set Root
-   Directory to **`client`**, Vite framework, Node **22.x**, build
-   `npm run build:production`, and output `dist`. The `client/vercel.json` file
-   must be inside the selected root. Add the actual `VITE_API_URL` to Production;
-   configure Preview separately. Build/deploy only after live dependency checks
-   pass. Direct reloads of `/agents`, `/conversations/:id`, and `/workflows/:id`
-   should return the SPA and resolve through React Router.
-
-7. **Verify the release end to end.** Check `/api/health` and `/api/health/ready`,
-   credentialed preflight from the exact frontend origin, registration/login,
-   reload restoring `/auth/me`, logout/replay rejection, owned agent CRUD,
-   template creation, a real Gemini exchange saved after reload, history actions,
-   connected workflow streaming/cancellation, search, and notification mutations.
-   Check a second user receives 404 for another user's IDs. In browser DevTools,
-   confirm cookie flags and delivery without copying token values into reports.
-   A successful OPTIONS request does not prove cookies work in the browser.
-
-8. **Operate and redeploy.** Keep JWT_SECRET stable; changing it ends sessions.
-   Run dependency audits when registry access is available, verify Atlas indexes,
-   backups and least-privilege access, and retain credential-safe logging. Manually
-   deploy Render after passing checks; Vercel Git deployments may rebuild on push.
-   Recheck cookies/CORS after any domain change. Free-instance cold starts,
-   multi-instance limiter behavior, production HTTPS/browser policies, and real
-   workload capacity require verification on the chosen hosting plan.
-
-Example syntax-only local production build (not a live endpoint):
-
-```bash
-VITE_API_URL=https://your-api.onrender.com/api npm run build:production --prefix client
-npm run test:splitting --prefix client
-```
-
-Deployment regression results in this session: **32 client tests, 10 SSR checks,
-73 server tests, isolated production authentication/CORS/proxy checks, regular and
-production-configured builds, and the 12-page split check passed**. The missing
-API URL production-build rejection was also checked. Vercel/Render cloud schema
-validation and deployment, HTTPS browser cookie delivery, live Atlas CRUD, and
-successful real Gemini generation remain unverified. No cloud accounts/resources
-were changed, and local development stays on frontend 5174 / API 5001.
-
-References: [Vercel Vite SPA routing](https://vercel.com/docs/frameworks/frontend/vite),
-[Render Blueprint fields](https://render.com/docs/blueprint-spec),
-[Render readiness checks](https://render.com/docs/health-checks),
-[Render outbound IPs](https://render.com/docs/outbound-ip-addresses),
-[Atlas IP access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/),
-[cookie attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie),
-and [Express proxy trust](https://expressjs.com/en/guide/behind-proxies/).
-
-Deployment configuration delivery status: local JSON/YAML syntax and runtime
-metadata consistency checks passed, but cloud schema validation has not run.
-The commit attempt failed because `.git/index.lock` cannot be written on the
-read-only `.git` filesystem. The push attempt failed on GitHub DNS resolution.
-These deployment changes remain uncommitted in the working tree; release is
-blocked until repository access and both live dependency checks succeed.
-
-### Password recovery and reset
-
-Login now links to `/forgot-password`. Public, lazy-loaded recovery/reset pages
-use the existing cards, forms, buttons, themes and accessible password visibility
-controls. Reset confirmation and server password rules require at least 12
-characters, at most 72 UTF-8 bytes, and no null characters. Passwords are not
-trimmed. Login/register behavior and agent ownership are preserved.
-
-#### Server-side email configuration
-
-Email uses the Resend HTTPS API with native fetch; no SMTP connection or new
-package is required. Configure these only in the backend's ignored local `.env`
-or the Render environment:
-
-```dotenv
-RESEND_API_KEY=your-private-sending-key
-RESET_EMAIL_FROM="AI Agent Platform <security@your-verified-domain.com>"
-PASSWORD_RESET_ORIGIN=https://your-frontend-domain
-```
-
-`PASSWORD_RESET_ORIGIN` is optional and defaults to the first `CLIENT_URL` entry.
-If provided, it must exactly match an allowed frontend origin. Production frontend
-origins require HTTPS. These are documentation placeholders, not usable credentials.
-No real `.env` files or cloud settings were changed. `server/.env.example` and
-`render.yaml` list the new provider variables; set them manually on existing
-Render services because `sync: false` does not prompt again on later syncs.
-Never use a `VITE_` prefix for email credentials.
-
-Create a sending API key in your personal Resend account, verify the sending
-domain and its required DNS records, and select a sender on that domain. Configure
-domain tracking so security links are not rewritten by click tracking. Confirm
-provider recipient/domain restrictions and delivery using a mailbox you control.
-If sender/key configuration is missing, all valid recovery requests receive the
-same temporary-unavailability 503; no account is disclosed. Authentication and
-other features can still run without email configuration.
-
-#### Endpoints and data changes
-
-| Endpoint | Behavior |
+| Check | Result |
 | --- | --- |
-| `POST /api/auth/forgot-password` `{ email }` | Validates/normalizes email, applies IP and shared per-account cooldowns, stores a reset digest if the user exists, and returns the same generic 200 message for existing, missing, and cooling-down accounts |
-| `POST /api/auth/reset-password` `{ token, password }` | Validates token shape and password, atomically matches an unexpired digest, writes a bcrypt hash, consumes token fields and increments credential version; clears the cookie and returns a manual sign-in message |
-
-The User schema adds optional, non-default-selected `passwordResetTokenHash`,
-`passwordResetExpiresAt`, and `passwordResetRequestedAt`, plus `authVersion`
-(default 0). A unique sparse digest index supports token lookups; ensure Atlas
-creates it through the normal deployment/index process. There is deliberately
-**no TTL index on User**, because TTL would delete the account. Expiry is enforced
-by the atomic query, independent of cleanup timing. Successful use unsets reset
-fields; a subsequent eligible recovery request replaces the previous digest.
-Public user responses/serialization exclude recovery fields and credential data.
-Session documents now record `authVersion`, and JWTs carry version `v`.
-
-Changed files are grouped by responsibility:
-
-- `server/src/services/passwordRecovery.js`: random-token creation,
-  SHA-256 digest, fixed recovery text and bounded credential-safe email sending.
-- `server/src/routes/auth.routes.js`: recovery/reset endpoints, independent IP
-  limiters, atomic cooldown and reset update, background email delivery, cleanup.
-- `server/src/validation/auth.js`: shared email/password rules, preserving the
-  login policy while enforcing the stronger rule for new/reset passwords.
-- `server/src/models/User.js`, `Session.js`, `services/auth.js`,
-  `middleware/requireAuth.js`, and `services/workflows.js`: credential versioning
-  and stale-session rejection, including checks before later workflow steps.
-- `server/src/config/env.js`, `server/.env.example`, `render.yaml`: private email
-  settings and trusted reset-link origin configuration.
-- `client/src/pages/AuthPage.jsx`, `ForgotPasswordPage.jsx`, `ResetPasswordPage.jsx`,
-  `auth/passwordRecoveryLogic.js`, `components/ui/PasswordField.jsx`, and router:
-  navigation, forms, validation, token handling, loading/error/success states.
-- Client/server test suites, real Express test helpers, browser fixtures and the
-  route-splitting check cover the new behavior. The split expectation is now 14
-  pages. Existing password-toggle work is retained and reused for new/confirm fields.
-
-#### Complete workflow and interview explanation
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as React frontend
-    participant API as Express auth API
-    participant DB as MongoDB
-    participant Email as Resend
-    User->>UI: Forgot password: submit email
-    UI->>API: POST /auth/forgot-password
-    API->>API: Origin, validation and IP limit checks
-    API->>DB: Atomic email + 60-second cooldown match
-    Note over API,DB: Store SHA-256 digest + 15-minute expiry; raw token stays out of DB
-    API-->>UI: Same generic message for valid account lookups
-    alt Eligible account
-      API->>Email: Send trusted frontend link in background
-      Email-->>User: /reset-password#token=secret
-    end
-    User->>UI: Open link; enter and confirm new password
-    UI->>UI: Read fragment into memory; replace URL without fragment
-    UI->>API: POST /auth/reset-password with token + password
-    API->>API: Reset rate limit; validate; bcrypt hash
-    API->>DB: Atomic unexpired digest match
-    Note over API,DB: Replace password + remove reset token + increment authVersion
-    alt Valid unused token
-      API->>DB: Best-effort delete older session versions
-      API-->>UI: Clear cookie; require manual sign-in
-      UI->>UI: Clear password/token state and cached user
-      User->>API: Sign in with new password
-      API-->>User: New JWT/session with current credential version
-    else Invalid, expired or already consumed
-      API-->>UI: Same invalid-or-expired error
-    end
-```
-
-A cryptographically random 32-byte token supplies 256 bits of entropy; SHA-256 is
-appropriate for this high-entropy lookup secret, while bcrypt with cost 12 remains
-appropriate for human passwords. Only the digest is stored. Single-use is an
-atomic database condition, not a read followed by a separate delete, so concurrent
-reset attempts cannot both change the password. The 15-minute expiry is checked
-inside that same update.
-
-Credential versioning closes the gap between password update and session cleanup:
-a successful reset increments the User version in the same document write. Old
-JWT/session versions immediately fail subsequent authentication even if session
-delete fails or an old-password login was already in flight. Cleanup deletes only
-older/missing versions, preserving newly created valid sessions. Existing accounts
-and pre-feature tokens/sessions without a version are treated as 0, so no bulk
-migration or unrelated logout is required. Already authorized in-flight operations
-can finish; workflow permissions are rechecked before each later step. Reset does
-not automatically log the user in.
-
-Recovery accepts at most 5 requests/IP/15 minutes; reset accepts 10/IP/15 minutes.
-Both reject untrusted write Origins and expose Retry-After on 429. An atomic
-60-second per-account mail cooldown applies across API instances without revealing
-account existence. IP limits retain the existing per-process design; multiple API
-instances need a shared limiter. The 200 response is sent before external mail I/O
-so provider latency/failures are not an account-existence signal; this is not a
-claim of mathematically constant database/network timing.
-
-The raw token is in the email link fragment, not a URL query, and the page removes
-it from the current history entry on mounting. It stays in memory only and is sent
-to the reset endpoint in the HTTPS JSON body. Reloading that page after the
-fragment is scrubbed requires reopening the email link. Merely opening/scanning
-an email link does not consume it; only the validated password submission does.
-Tokens, passwords, API keys and provider response bodies are not logged.
-
-Delivery is bounded best-effort background work in the existing long-running
-Express process. Failed sends emit a fixed, credential-safe operator log and clear
-only the matching undelivered token, leaving newer requests untouched. A process
-restart during sending can lose delivery; this implementation has no durable
-outbox, retry worker or delivery webhook. The generic HTTP confirmation is not
-proof that a message reached the mailbox. Request another link if needed; add a
-durable mail queue before requiring guaranteed delivery at scale.
-
-Verification commands:
-
-```bash
-npm test --prefix client
-npm run test:render --prefix client
-npm test --prefix server
-npm run test:production --prefix server
-npm run build
-npm run test:splitting --prefix client
-npm run test:browser --prefix client -- /login /forgot-password /reset-password
-```
-
-Automated tests cover generic responses, digest-only storage, expiry, replacement,
-replay, concurrent consumption, UTF-8 limits, password hashing, separate rate
-limits, account cooldown, trusted origin, provider failures and safe logs, stale
-sessions, login races, workflow session invalidation, unrelated accounts, and a
-real Express parsing/cookie recovery journey. MongoDB and email provider calls in
-passing tests are mocked; no real emails are sent. SSR checks cover labelled
-recovery fields, missing-token recovery, confirmation inputs and no raw token in
-rendered markup. Browser fixtures cover generic success and reset/history handling,
-but Chrome launch remains blocked by EPERM here. Live Atlas atomic behavior and
-Resend delivery/DNS/inbox behavior must be verified in the configured deployment.
-
-References: [OWASP password recovery guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
-and [Resend email API](https://resend.com/docs/api-reference/emails/send-email).
-
-Recovery verification result: **34 client tests, 15 SSR render checks, 84 server
-tests, production authentication checks, production compilation via the normal
-build, and 14-page route splitting passed**. Interactive browser checks did not
-run because Chrome failed to launch with EPERM. Email transport and MongoDB in
-these tests are test doubles; inbox delivery and real Atlas persistence remain
-unverified until private provider configuration and network access are available.
-
-### Change password in Settings
-
-Settings now includes a password-change card with **Current password**, **New
-password**, and **Confirm password**. Each uses the existing accessible
-`PasswordField` with its own labelled eye/eye-off control, correct password-manager
-autocomplete, and disabled state while saving. The form shows validation/server
-errors inline and a busy submit state. Success clears the password fields and
-cached identity, replaces the route with `/login`, and displays a confirmation
-there. All previous sessions, including the current one, must sign in again.
-
-No additional environment variables, email provider, or packages are required.
-The feature uses the existing authenticated cookie, trusted-Origin policy,
-MongoDB connection, bcrypt and credential versioning. No passwords are placed in
-URL/history state, localStorage, logs, API responses or toast payloads.
-
-Changed files:
-
-| Files | Responsibility |
-| --- | --- |
-| `client/src/features/settings/ChangePasswordForm.jsx` | Controlled form, pending/error handling, clearing sensitive state and sign-in navigation |
-| `client/src/features/settings/passwordChangeLogic.js` | Reuses recovery password rules; validates current input, confirmation and different new password |
-| `client/src/pages/SettingsPage.jsx` | Adds the card alongside appearance and account details |
-| `client/src/pages/AuthPage.jsx` | Sign-in success or expired-session message after password change |
-| `server/src/routes/auth.routes.js` | Authenticated password-change endpoint, current-password verification and atomic update |
-| `server/src/services/auth.js` | Shared best-effort old-session cleanup, also used by password recovery |
-| Client/server change-password tests, render/browser fixtures and DB test helpers | Validation, hashing, races, ownership, session revocation and UI coverage |
-
-`POST /api/auth/change-password` accepts only the credential values it needs:
-
-```json
-{
-  "currentPassword": "the-current-password",
-  "newPassword": "a-different-new-password",
-  "confirmPassword": "a-different-new-password"
-}
-```
-
-The target user ID always comes from the authenticated session; supplied user IDs,
-email or credential-version fields cannot target another account. The endpoint
-requires an active session and a trusted write Origin and allows 5 attempts per
-IP per 15 minutes with Retry-After feedback. The limiter uses the existing
-per-process store; multi-instance deployments still need a shared limiter.
-
-The current password must be a valid 1–72 UTF-8 byte string without nulls; allowing
-the existing login minimum supports older accounts with shorter passwords. New
-passwords must contain at least 12 characters, be at most 72 UTF-8 bytes, contain
-no nulls, differ from the current password and match confirmation. Passwords are
-not trimmed. Both frontend and backend validate; browser checks are UX, not the
-security boundary.
-
-The backend loads the authenticated account with its normally hidden password
-hash and checks `bcrypt.compare(currentPassword, storedHash)`. A wrong password
-returns 400 without ending the valid session. The new password is hashed with
-bcrypt cost 12. A single `findOneAndUpdate` matches the account ID **and the hash
-that was verified**, then replaces the hash, increments `authVersion` and removes
-any pending password-reset token fields. This compare-and-set prevents a slower
-request from overwriting a password changed concurrently through Settings or
-email recovery. A lost race returns 409 and requires sign-in again.
-
-Incrementing the credential version atomically with the password change makes
-all old JWT/session versions fail subsequent authentication, even if deleting
-session records fails. Cleanup removes only older/missing versions, preserving
-fresh valid logins created after the update. The current HTTP-only cookie is
-cleared with the existing matching cookie attributes. Existing reset recovery
-uses the same cleanup helper without changing its behavior. Already authorized
-in-flight operations may finish; workflow sessions are checked before each later
-step as in the existing recovery implementation.
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant Settings as React Settings
-    participant API as Express auth API
-    participant DB as MongoDB
-    User->>Settings: Current, new and confirm passwords
-    Settings->>Settings: Validate confirmation and password policy
-    Settings->>API: POST /auth/change-password with cookie
-    API->>API: Origin, session and rate-limit checks
-    API->>DB: Load authenticated user's hidden password hash
-    API->>API: bcrypt.compare current password
-    alt Wrong current password or invalid input
-      API-->>Settings: Safe validation error; account unchanged
-    else Current password verified
-      API->>API: Hash new password with bcrypt cost 12
-      API->>DB: Atomic ID + verified-hash compare-and-set
-      Note over API,DB: Write hash, increment credential version, remove reset links
-      alt Concurrent password update already won
-        API-->>Settings: 409; require sign-in
-      else Update succeeded
-        API->>DB: Best-effort delete older sessions
-        API-->>Settings: Clear cookie and return success
-        Settings->>Settings: Clear passwords and cached user
-        Settings-->>User: Login page with success message
-        User->>API: Sign in with new password
-        API-->>User: New current-version JWT/session
-      end
-    end
-```
-
-Checks passed: **35 client tests, 17 SSR render checks, 92 server tests**, isolated
-production authentication checks, the production bundle build, the 14-page
-route-splitting check and `git diff --check`. Backend tests verify correct and
-wrong current passwords, UTF-8 limits, missing/mismatched confirmation, rejection
-of password reuse, cross-user isolation, bcrypt hashing, reset-link invalidation,
-concurrent changes, cleanup/write failure behavior, throttling and a real Express
-JSON/cookie journey. These tests use mocked database operations.
-
-Browser fixtures now exercise all three visibility toggles, busy controls,
-incorrect-password feedback and successful sign-out/confirmation. Execution is
-blocked by Chrome EPERM, so these interactive checks and real Atlas writes remain
-unverified here. No real passwords or email messages were used in tests.
-
-Change Password delivery status: commit failed because `.git/index.lock` cannot
-be created on the read-only `.git` filesystem. Push failed because `github.com`
-could not resolve. The implementation remains uncommitted in the working tree;
-no repository history was changed.
-
-### Profile editing and private profile pictures
-
-Settings now has a **Your profile** form for name edits, image upload/preview and
-picture removal. Changes are staged locally until **Save profile**; Discard
-restores the saved values. The form supports busy image processing/saving states,
-inline validation/API errors and success messages. Email remains read-only.
-
-After a successful save, `AuthProvider.updateProfile` replaces the cached public
-user from the server response. The navbar/account menu, desktop/mobile sidebar,
-Settings and dashboard greeting/photo all consume that shared identity, so no
-page refresh or dashboard analytics refetch is needed. The update is guarded
-against late responses restoring an identity after logout or another login.
-Changes in other browser tabs/devices become visible on their next session
-restore/reload; this is not a cross-device real-time synchronization feature.
-
-#### Files and data contract
-
-| Files | Responsibility |
-| --- | --- |
-| `client/src/features/settings/ProfileForm.jsx` | Name/file inputs, preview, staged removal, save/discard and feedback |
-| `client/src/features/settings/profileLogic.js` | Name checks, file size/type checks, image decoding and center-cropped PNG generation |
-| `client/src/auth/AuthContext.jsx` | Authenticated profile save and shared canonical user update |
-| `client/src/components/ui/Avatar.jsx` | Saved/preview image rendering, versioned source, credentialed image request and initials fallback |
-| `SettingsPage.jsx`, `layout/UserMenu.jsx`, `layout/Sidebar.jsx`, `features/dashboard/WelcomeHeader.jsx` | Editor integration and current user name/picture consumers under `client/src` |
-| `server/src/models/User.js` | Private MongoDB image bytes and public avatar version metadata |
-| `server/src/routes/auth.routes.js` | Authenticated profile update and own-picture retrieval |
-| `server/src/validation/profile.js` | Allowlisted profile input, bounded PNG validation, metadata removal and re-encoding |
-| Client/server profile tests, render/browser fixtures and HTTP test helpers | Name/image validation, persistence contract, isolation, binary responses and UI checks |
-
-User documents add `avatarData` (MongoDB Buffer/BSON binary, excluded from default
-queries/serialization) and nullable `avatarVersion` (a new UUID on picture upload).
-`publicUser` now returns `{ id, name, email, avatarVersion }` without image bytes
-or credential fields. Ordinary auth checks and `/auth/me` do not load the image
-buffer. Older accounts default to no picture/initials; no destructive migration,
-new collection, external image host, disk storage, environment secret or dependency
-is required. Replacing/removing a picture updates the same User document, so there
-are no external orphaned files to clean up.
-
-| Endpoint | Request / response |
-| --- | --- |
-| `PATCH /api/auth/profile` | `{ name, avatar? }`; omit avatar to preserve it, pass a normalized PNG data URL to replace it, or `null` to remove it. Returns `{ user }` with canonical trimmed name and avatar version |
-| `GET /api/auth/profile-picture?v=version` | Returns the currently authenticated user's PNG bytes, or 404 if no picture. The version is a source-refresh marker, never an account ID or authorization token |
-
-Both routes require a current session and retain no-store protected responses.
-Updates require the existing exact trusted Origin, validate the name and image
-before writing, and derive the target ID from `req.user`, not request fields.
-Email, password, user IDs and other supplied fields cannot be mass-assigned. A
-credential-version filter prevents a save that races password reset/change from
-writing under a revoked session. Normal profile edits do not change passwords,
-credential versions or end other sessions. Updates use the existing IP limiter
-with a 20-attempt/15-minute per-process limit; use a shared limiter before running
-multiple backend instances.
-
-#### Picture processing and validation
-
-1. The browser accepts JPEG, PNG or WebP files up to **5 MB** and decoded images
-   up to **40 megapixels**. It center-crops a square, resizes to **256 × 256** using
-   canvas and generates a PNG preview. EXIF/source metadata is not copied. Decoded
-   image resources are closed on success/failure, and stale processing results
-   cannot replace a newer selection after discard/unmount.
-2. The JSON API accepts only the normalized `data:image/png;base64,...` payload,
-   capped at **300 KB decoded** before expensive image work. Direct API clients
-   should supply non-interlaced 8-bit RGB/RGBA PNGs no larger than 256 × 256.
-   Unsupported raw JPEG/WebP API payloads must be normalized first; the UI handles
-   this automatically.
-3. Backend validation checks canonical base64, PNG signature, chunk lengths/CRCs,
-   header dimensions/depth/color type, chunk structure and complete image data.
-   It rejects animation/unknown critical chunks, bounds zlib expansion to the
-   expected scanline length, checks row filter bytes and re-compresses the image
-   into a clean IHDR/IDAT/IEND PNG. Metadata and trailing compressed content are
-   not served verbatim. Validation occurs independently of browser MIME hints;
-   SVG, external image URLs, oversized dimensions, corrupt images and decompression
-   bombs are rejected. No remote URL is fetched for an avatar.
-4. MongoDB stores only the normalized PNG bytes. Serving fixes Content-Type to
-   `image/png`, retains no-store and nosniff, and enforces current-user ownership.
-   `Avatar` uses `crossOrigin="use-credentials"` so legitimate cross-origin image
-   requests follow credentialed CORS. Same-origin CORP remains in place to block
-   unsolicited cross-origin no-cors embedding. Image errors gracefully show initials.
-
-CORP governs no-cors requests, while the explicit image crossorigin attribute uses
-CORS; production CORS origins/cookie configuration must still be correct. See
-[MDN CORP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy)
-and [request modes](https://developer.mozilla.org/en-US/docs/Web/API/Request/mode).
-Actual cross-origin cookie/image delivery remains a live browser deployment check.
-
-#### Complete workflow for interviews
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant Settings as React Profile form
-    participant API as Express auth API
-    participant DB as MongoDB User
-    participant Auth as Shared AuthContext
-    participant Views as Dashboard / Navbar / Sidebar
-    User->>Settings: Edit name, select picture, or remove picture
-    opt Image selected
-      Settings->>Settings: Validate file, crop/resize to PNG, preview
-    end
-    User->>Settings: Save profile
-    Settings->>API: PATCH /auth/profile with cookie
-    API->>API: Session, Origin, rate limit and input checks
-    opt New image present
-      API->>API: Validate bounded PNG; strip metadata; re-encode
-    end
-    API->>DB: Atomic own-user name/image update with credential-version guard
-    DB-->>API: Updated user metadata
-    API-->>Auth: Public user DTO; no binary/password fields
-    Auth->>Views: Replace shared user and rerender
-    Auth-->>Settings: Canonical values and success feedback
-    opt Picture exists
-      Views->>API: Credentialed GET /auth/profile-picture?v=newVersion
-      API->>DB: Select only authenticated user's image
-      API-->>Views: Private PNG bytes, no-store
-    end
-    Note over Views: No picture or failed load: initials fallback
-```
-
-The useful interview separation is: **draft form state** manages unsaved edits,
-**AuthContext** owns the saved identity shared across pages, and **MongoDB** owns
-persistence. The server response is the source of truth; failed saves preserve
-form edits without changing the shared profile. Image bytes stay outside the
-normal identity DTO, and a version marker changes image sources after replacement.
-This deliberately favors bounded, private MongoDB storage over an additional media
-service for tiny avatars; large media collections need separate storage/CDN and
-cache policy decisions.
-
-Checks passed: **38 client tests, 21 SSR render checks, 98 server tests**, isolated
-production authentication checks, the production bundle build and the 14-page
-split check. Tests cover name validation, file preparation/cropping/resource
-cleanup, actual PNG structure/CRC/expanded-size validation, metadata removal,
-name-only updates, replacement/removal, legacy defaults, login/me persistence,
-credential preservation, cross-user isolation, revoked-session races, throttling,
-safe write failures and real Express binary/CORS responses. Database operations
-in the passing tests are mocked, not a live Atlas integration.
-
-Browser fixtures cover selecting a real synthetic image, preview, pending save,
-shared name/version updates, dashboard greeting and removal alongside existing
-password checks. Their private image URLs do not stand in for a real backend
-image-service browser integration. Chrome cannot launch here (EPERM), so no browser
-scenario passed and actual native image decoding/cookie delivery, focus/responsive
-behavior and live Atlas writes remain unverified. No real user photos were used.
-
-Profile editing delivery status: the commit attempt failed because `.git/index.lock`
-could not be created on the read-only `.git` filesystem. The push attempt failed
-because `github.com` could not resolve. Changes remain uncommitted in the working
-tree; no repository history was changed.
-
-### Delete Account — Settings Danger Zone
-
-Settings includes a Danger Zone that opens a labelled native confirmation dialog.
-The dialog requires the current password, the exact phrase **DELETE MY ACCOUNT**,
-and an explicit acknowledgement checkbox. The destructive action stays disabled
-until these are entered. Cancel receives initial focus; Cancel, Escape/backdrop
-closing and inputs are disabled while the request is pending. Cancelling/unmounting
-clears the dialog's password and confirmation state. Errors stay inline for
-correction; session/credential conflicts require signing in again.
-
-A successful, committed deletion clears the HTTP-only cookie and cached user,
-replaces the route with `/register`, and displays an account-deleted confirmation.
-No password, email or token is placed in navigation state. Opening the dialog or
-pressing Cancel makes no deletion request.
-
-#### API, authorization and password verification
-
-`DELETE /api/auth/account` accepts a JSON body:
-
-```json
-{
-  "currentPassword": "the-current-password",
-  "confirmation": "DELETE MY ACCOUNT",
-  "acknowledged": true,
-  "expectedUserId": "the-id-from-the-current-public-user"
-}
-```
-
-The target identity is **always derived from the authenticated session**. The
-expected ID is only a guard: it must match that identity and never selects a
-record to delete. This prevents a stale Settings tab from deleting a different
-account after shared browser cookies switch identities. Supplied owner/email/ID
-fields cannot target another user.
-
-Authentication reads users/sessions from the primary so replica lag cannot reuse
-a deleted account. The endpoint requires an active session, an exact trusted write Origin, valid
-confirmation/acknowledgement, and current-password verification using bcrypt.
-Passwords retain the login policy (1–72 UTF-8 bytes, no nulls, no trimming), which
-supports older accounts. Wrong passwords return a safe 400 without deleting data
-or ending the valid session. The endpoint has an independent **5 attempts per IP
-per 15 minutes** limiter with Retry-After on 429. Limits use the existing
-per-process store; multi-instance deployments need a shared limiter.
-
-#### Atomic cascade and in-flight writes
-
-After password verification, one MongoDB transaction does the following sequentially
-with the **same session**:
-
-1. Delete the User document, matching both its authenticated ID and verified
-   password hash. A concurrent password change or deletion yields a conflict
-   before associated records are touched.
-2. Delete Agents, Conversations (including messages and leases), Workflows and
-   Notifications whose `owner` is that user ID.
-3. Delete every Session whose `user` is that ID, then commit.
-
-Deleting the User also removes its avatar bytes/version and reset-token fields.
-Other users' records and ownerless legacy records are not deleted. The server
-returns **204 only after transaction completion** and then clears the cookie.
-Failure aborts the transaction rather than reporting partial cleanup as success.
-The active database account/data deletion has no application undo operation.
-Backup retention and records already held by third-party providers are outside
-this active-collection cascade.
-
-Simply wrapping the deletes is insufficient if an already-authenticated request
-can create a new record after the transaction's snapshot. New Agent, Conversation,
-Workflow, Session and notification-upsert writes therefore pass through a shared
-account-write guard. On transaction-capable databases it first increments a private
-`User.accountWriteVersion`, then performs the creation in the same transaction.
-Deletion and creation consequently contend on the same User document: creation
-committed first is included in the deletion's fresh snapshot/retry, while deletion
-committed first makes stale creation fail because the User no longer exists.
-Notification failures retain their existing non-fatal behavior and cannot leave
-late notifications for deleted users. Updates without upsert cannot recreate
-already-deleted resource documents.
-
-Owned collections/indexes are initialized before their first guarded create,
-outside the transaction. The guard uses explicit sessions and sequential operations; it does not keep a
-transaction open during bcrypt work, email delivery or Gemini generation. Normal
-profile/credential contracts and resource ownership remain intact. Creating owned
-records now incurs a short account write and transaction on Atlas; this is a
-consistency tradeoff and serializes creation for the same account, not all accounts.
-Already-running external AI calls may finish, but deleted conversation updates
-cannot save and subsequent workflow steps fail existing session/account checks.
-
-#### Database support and local development
-
-MongoDB transactions require a replica set or supported sharded deployment.
-Atlas is the intended deployment target. The server checks/caches topology support
-per connection using a bounded `hello` command. On a standalone local MongoDB,
-existing login/CRUD creation still works, but account deletion returns **503 before
-any cascade** with instructions to use Atlas or a replica set. It never silently
-falls back to sequential non-transactional deletion. Restart the backend after
-changing database topology/configuration.
-
-`accountWriteVersion` is private, defaults to 0 for existing users, and is excluded
-from normal queries/serialization. No new collection, external service, dependency,
-secret or destructive migration is required. For production, ensure transaction
-permissions and existing indexes/collections are ready. Very large accounts can
-exceed transaction limits; failures must be investigated and retried safely or
-handled by a separately designed durable deletion job, not a partial-delete
-fallback. A lost HTTP response can occur after commit; the UI does not claim
-success without acknowledgement or automatically repeat a destructive request.
-
-#### Changed files
-
-| Files | Responsibility |
-| --- | --- |
-| `client/src/features/settings/DeleteAccountSection.jsx` | Danger Zone, dialog, password/phrase/checkbox, pending/errors and registration redirect |
-| `client/src/features/settings/deleteAccountLogic.js` | Frontend password/explicit-confirmation validation |
-| `client/src/pages/SettingsPage.jsx`, `AuthPage.jsx` | Settings integration and registration/expired-session feedback |
-| `server/src/validation/deleteAccount.js`, `routes/auth.routes.js` | Server validation, authenticated/rate-limited endpoint and password check |
-| `server/src/services/deleteAccount.js` | Atomic six-collection deletion scoped to the authenticated account |
-| `server/src/services/accountWrites.js`, `models/User.js` | Transaction capability detection and private account-write guard |
-| Agent/conversation/workflow creation routes, `services/auth.js`, `services/notifications.js` | Prevent stale creations, new sessions and late notification upserts after deletion |
-| Client/server deletion tests, DB/production-auth test doubles, SSR/browser fixtures | Confirmation, ownership, rollback, session revocation, races and UI checks |
-
-#### Workflow for interview preparation
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant Settings as Settings Danger Zone
-    participant API as Express auth API
-    participant DB as MongoDB transaction
-    User->>Settings: Open Delete Account
-    Settings-->>User: Irreversible-data warning; Cancel initially focused
-    User->>Settings: Current password + typed phrase + acknowledgement
-    Settings->>API: DELETE /auth/account with cookie and expected user ID
-    API->>API: Origin, session, rate limit and confirmation checks
-    API->>API: Verify current password with bcrypt
-    alt Invalid credentials or confirmation
-      API-->>Settings: Error; no deletion
-    else Verified
-      API->>DB: Begin transaction; delete User by ID + verified hash
-      API->>DB: Delete owned agents, conversations, workflows, notifications
-      API->>DB: Delete user sessions
-      alt Any operation fails
-        DB-->>API: Abort / roll back
-        API-->>Settings: Safe error; no success redirect
-      else Commit succeeds
-        DB-->>API: Confirm commit
-        API-->>Settings: Clear cookie; 204
-        Settings->>Settings: Clear cached user and dialog state
-        Settings-->>User: Registration page with deletion confirmation
-      end
-    end
-```
-
-The important security distinctions are **intent confirmation** (typed phrase and
-checkbox), **reauthentication** (current password), **authorization** (session-derived
-owner plus stale-identity guard), and **atomicity** (one commit/rollback). The shared
-User write closes the gap between deletion and other requests creating new data.
-See [Mongoose transaction guidance](https://mongoosejs.com/docs/transactions.html)
-and [MongoDB transaction write-conflict behavior](https://www.mongodb.com/docs/manual/core/transactions-production-consideration/).
-
-Verification uses synthetic accounts and database test doubles; no real account
-was deleted. Backend tests cover a full owned-data cascade, other/legacy data
-preservation, old-cookie replay, re-registration with a fresh identity, wrong
-password, missing confirmation, stale account IDs, password-change conflicts,
-concurrent deletion, failed-cascade rollback, stale creation/session/notification
-attempts, rate limits, topology errors, standalone refusal and a real Express
-DELETE JSON/cookie journey. The transaction mock serializes writes and restores
-snapshots on error; it is not proof of actual Atlas isolation or write-conflict
-retry behavior.
-
-SSR checks cover the Danger Zone, dialog labelling, required controls and initially
-disabled destructive action. Browser fixtures cover focus/cancel, pending close
-protection, wrong-password feedback, clearing cancelled inputs and the registration
-redirect. Chrome launch is blocked here by EPERM, so none of those interactive
-scenarios passed. Live Atlas cascade/rollback/concurrency testing and production
-browser cookies still need verification in a staging environment using disposable
-accounts before release.
-
-Delete Account verification result: **39 client tests, 24 SSR render checks,
-112 server tests, production authentication checks, the production bundle build,
-14-page route splitting and diff checks passed**. Browser execution and real
-Atlas transaction/cascade verification remain unverified as described above.
-
-Delete Account delivery status: the commit attempt failed because `.git/index.lock`
-cannot be created on the read-only `.git` filesystem. The push attempt failed
-because `github.com` could not resolve. Changes remain uncommitted in the working
-tree; no repository history was changed.
+| Client logic | 39/39 passed |
+| Actual-component SSR checks | 24/24 passed |
+| Backend regression / Express-stack checks | 115/115 passed |
+| Isolated production auth/cookie configuration | Passed |
+| Regular production compilation | Passed |
+| Guarded production build | Passed with a synthetic HTTPS verification URL; actual hosting URL unverified |
+| Missing production API URL | Correctly rejected before compilation |
+| Lazy splitting | All 14 page modules outside the initial static graph |
+| Configuration syntax / runtime locks / diff formatting | Passed |
+| Chrome fixture suite | Blocked by EPERM at launch; no interactive scenarios passed |
+| Live MongoDB / Gemini | Failed: network/DNS/access and safe provider status 502 |
+| Root, client and server dependency audits | Blocked by registry DNS failure; vulnerability status unknown |
+
+The manifest report measured **368.57 kB raw / 117.57 kB gzip** in the initial
+static JavaScript graph; all emitted JS totals **457.81 kB / 153.94 kB gzip**.
+The chosen page also loads its dynamic/shared chunks. Compression uses the same
+Node gzip reporting script; these are bundle measurements, not measured page-load
+or backend latency improvements.
+
+Node backend tests use validated Mongoose documents with model/provider doubles.
+Some tests exercise the real Express parsing/CORS/headers/cookie stack using
+in-memory HTTP streams. Transaction doubles simulate serialization/rollback;
+they do not establish real Atlas isolation. SSR checks inspect actual component
+markup and palette contrast tests cover defined text/control pairs; neither is
+an interactive accessibility or visual-layout certification.
+
+**Current verification gaps:** Chrome cannot launch in this restricted environment
+(EPERM); MongoDB live checks fail in the network/DNS/access category; Gemini returns
+a safe 502 connection failure; npm registry/advisory access fails with EAI_AGAIN.
+Real responsive layouts, keyboard/screen-reader interaction, cross-origin cookies
+and image loading, Atlas CRUD/transaction behavior, successful Gemini generation,
+Resend delivery and dependency vulnerability status remain unverified here.
+Credentials and driver/provider bodies were not printed; no real account was deleted.
+
+Known operational boundaries: IP/execution limiters are per process; recovery mail
+has no durable queue; agent/workflow lists and substring search need larger-scale
+measurement; transaction-heavy deletion needs appropriate DB capacity; external
+calls already authorized can finish after account/session revocation. Model output
+needs human review. These boundaries should be stated honestly during interviews.
+
+## Interview/demo sequence
+
+1. Explain the provider/router/service/model boundaries and shared identity state.
+2. Register/login, create an agent from a template, edit its instructions and show
+   ownership isolation with a second test account.
+3. Send a chat message, reload/resume history and explain revision/lease/request-ID
+   handling for concurrency and network ambiguity.
+4. Build a two-agent workflow, show output handoff/progress/cancellation and explain
+   per-step permission checks and safe provider failures.
+5. Demonstrate analytics, search and persisted notifications as derived/event data.
+6. Edit profile, explain bounded private images, then demonstrate credential/session
+   lifecycle using disposable accounts. Explain deletion's transaction/write guard.
+7. Present test evidence, deployment configuration and the remaining live checks.
+   Add screenshots/live-demo links only after actually verifying them.

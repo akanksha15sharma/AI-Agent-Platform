@@ -10,7 +10,7 @@ import { accountTransactionOptions, accountTransactionsSupported } from './accou
 
 // Password verification happens before opening this short database transaction.
 export async function deleteAccount(user) {
-  if (!user?._id || typeof user.passwordHash !== 'string') throw new HttpError(401, 'Current account verification is required.');
+  if (!mongoose.isObjectIdOrHexString(user?._id) || typeof user.passwordHash !== 'string') throw new HttpError(401, 'Current account verification is required.');
   if (!await accountTransactionsSupported()) throw new HttpError(503, 'Account deletion requires MongoDB Atlas or a replica set. No changes were made.');
   await mongoose.connection.transaction(async (session) => {
     // Delete/lock the account first: stale credentials or concurrent deletion fail

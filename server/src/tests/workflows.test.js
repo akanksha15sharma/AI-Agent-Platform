@@ -1,3 +1,7 @@
+import Session from '../models/Session.js';
+import User from '../models/User.js';
+import Agent from '../models/Agent.js';
+import Workflow from '../models/Workflow.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -188,4 +192,16 @@ test('outputs larger than initial-input limits reach the next agent without sile
   const result = await execute();
   assert.equal(result.events.at(-1).output, 'Summarized');
   assert.equal(calls, 2);
+});
+
+test('workflow permission rechecks use the primary for sessions, users and owned resources', async (t) => {
+  const { execute, db } = await setup(t);
+  const seen = new Set();
+  for (const [Model, method] of [[Session, 'findOne'], [User, 'findById'], [Agent, 'findOne'], [Workflow, 'findOne']]) {
+    const original = Model[method];
+    db.stubModel(Model, method, (...args) => { if (args[2]?.readPreference === 'primary') seen.add(Model.modelName); return original(...args); });
+  }
+  globalThis.fetch = async () => reply('Done');
+  assert.equal((await execute()).events.at(-1).type, 'completed');
+  assert.deepEqual([...seen].sort(), ['Agent', 'Session', 'User', 'Workflow']);
 });

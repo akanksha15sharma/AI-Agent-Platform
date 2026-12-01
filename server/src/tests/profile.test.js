@@ -9,7 +9,7 @@ async function setup(t) {
   const db = mockDatabase(t);
   const registration = await request('/auth/register', { method: 'POST', body: credentials });
   const cookie = cookieFrom(registration), user = db.users.get(registration.body.user.id);
-  const save = (body, extra = {}) => request('/auth/profile', { method: 'PATCH', body, cookie, ...extra });
+  const save = (body, extra = {}) => request('/auth/profile', { method: 'PATCH', body: body && { expectedUserId: user.id, ...body }, cookie, ...extra });
   return { db, cookie, user, save };
 }
 
@@ -81,8 +81,17 @@ test('profile limits repeated updates and serves PNG through real Express/CORS',
   for (let i = 0; i < 20; i++) assert.equal((await ctx.save({ name: 'Profile' }, { ip: 'profile-limit' })).status, 200);
   assert.equal((await ctx.save({ name: 'Blocked' }, { ip: 'profile-limit' })).status, 429);
   const headers = { origin: 'http://localhost:5174', cookie: ctx.cookie, 'content-type': 'application/json' };
-  const saved = await httpRequest('/api/auth/profile', { method: 'PATCH', headers, body: { name: 'HTTP Profile', avatar: png } }); assert.equal(saved.status, 200);
+  const saved = await httpRequest('/api/auth/profile', { method: 'PATCH', headers, body: { name: 'HTTP Profile', avatar: png, expectedUserId: ctx.user.id } }); assert.equal(saved.status, 200);
   const image = await httpRequest('/api/auth/profile-picture', { headers }); assert.equal(image.status, 200);
   assert.deepEqual(image.bodyBytes, normalizeAvatar(png)); assert.equal(image.headers['access-control-allow-credentials'], 'true');
   assert.equal(image.headers['access-control-allow-origin'], headers.origin);
+});
+
+test('stale profile forms cannot update an account after the signed-in identity changes', async (t) => {
+  const ctx = await setup(t);
+  const other = await request('/auth/register', { method: 'POST', body: { ...credentials, email: 'new-identity@example.test' } });
+  const result = await request('/auth/profile', { method: 'PATCH', cookie: cookieFrom(other), body: { name: 'Stale form name', expectedUserId: ctx.user.id } });
+  assert.equal(result.status, 409);
+  assert.equal(ctx.db.users.get(other.body.user.id).name, credentials.name);
+  assert.equal(ctx.user.name, credentials.name);
 });

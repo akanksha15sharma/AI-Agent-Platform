@@ -30,7 +30,7 @@ export function AuthProvider({ children }) {
   async function updateProfile(values) {
     const current = generation.current;
     let result;
-    try { result = await request('/auth/profile', { method: 'PATCH', body: values }); }
+    try { result = await request('/auth/profile', { method: 'PATCH', body: { ...values, expectedUserId: state.user?.id } }); }
     catch (error) { if (error.status === 401 && generation.current === current) window.dispatchEvent(new Event('auth:expired')); throw error; }
     if (!result?.user || typeof result.user.id !== 'string' || typeof result.user.name !== 'string' || typeof result.user.email !== 'string') throw new Error('The server returned an invalid profile. Refresh saved data before retrying.');
     // A late save must never restore an identity after logout or another login.

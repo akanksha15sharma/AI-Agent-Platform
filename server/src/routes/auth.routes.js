@@ -101,6 +101,7 @@ router.post('/change-password', databaseReady, requireAuth, changeLimit, async (
   res.json({ message: 'Password updated. Sign in with your new password.' });
 });
 router.patch('/profile', databaseReady, requireAuth, profileLimit, async (req, res) => {
+  if (req.body?.expectedUserId !== String(req.user._id)) throw new HttpError(409, 'Your signed-in account changed. Reload Settings before saving your profile.');
   const data = validateProfile(req.body);
   const update = { $set: { name: data.name } };
   if (Object.hasOwn(data, 'avatar')) {
